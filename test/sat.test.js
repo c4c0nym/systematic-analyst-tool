@@ -394,3 +394,30 @@ test('normalize keeps new sections safe when they are missing or malformed', () 
   assert.ok(s.timeline[0].id);
   assert.equal(s.challenge.redhat.actor, '');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Graph view: loaded before app.js, and kept inside the page's strict Content-Security-Policy.
+// ---------------------------------------------------------------------------------------------
+const fs = require('node:fs');
+const path = require('node:path');
+
+test('the graph script is loaded before app.js and the CSP still forbids inline code', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.ok(html.indexOf('js/graph.js') > -1);
+  assert.ok(html.indexOf('js/graph.js') < html.indexOf('js/app.js'));
+  assert.ok(!/unsafe-inline|unsafe-eval/.test(html));
+});
+
+test('the graph never builds HTML from project text', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'graph.js'), 'utf8');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(src));
+});
+
+test('every technique the graph links exists as a section in the app', () => {
+  const graph = fs.readFileSync(path.join(__dirname, '..', 'js', 'graph.js'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
+  const flow = graph.slice(graph.indexOf('const FLOW = ['), graph.indexOf('];', graph.indexOf('const FLOW = [')));
+  const ids = new Set([...flow.matchAll(/\['([a-z]+)', '([a-z]+)'/g)].flatMap((m) => [m[1], m[2]]));
+  assert.ok(ids.size > 10);
+  for (const id of ids) assert.ok(app.includes(`{ id: '${id}'`), `${id} is not a section of the app`);
+});

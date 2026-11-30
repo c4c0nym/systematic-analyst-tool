@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.svg" alt="" width="72">
+  <img src="docs/banner.png" alt="Systematic Analyst Tool (SAT): structured analytic techniques as one graph you can drag and click" width="100%">
 </p>
 
 <h1 align="center">Systematic Analyst Tool (SAT)</h1>
@@ -28,6 +28,26 @@ techniques make that reasoning explicit and open to challenge.
 Pherson's *Cases in Intelligence Analysis* into one workspace. Each technique feeds the next:
 unsupported assumptions, critical drivers and evidence the conclusion depends on all end up as
 key uncertainties with a collection requirement.
+
+### Graph
+
+The first thing after Overview is a map of the whole analysis. Boxes are the techniques, coloured
+by group, with arrows showing which one feeds the next. Circles are what you entered in them:
+hypotheses (H), evidence (E), assumptions (A), drivers (D), scenarios (S), indicators (I) and
+judgments (J). Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed),
+scenarios to their two drivers, and indicators to the scenario or hypothesis they point to.
+
+- **Drag** any node to move it; it stays where you drop it. **Reset layout** unpins everything.
+- **Click** a node to see the details, what it is linked to and why, then jump to it with one button.
+  **Double-click** opens it in its technique.
+- **Focus** shows only the neighbourhood of the selected node, 1 to 3 steps deep. Search with `/`,
+  switch layers on and off, scroll to zoom, drag the background to pan. Keyboard: Tab and Enter.
+- Rings mark what needs attention: the leading hypothesis, critical evidence, an unsupported
+  assumption, a critical driver or a wildcard scenario.
+
+<p align="center">
+  <img src="docs/graph.png" alt="Graph view: techniques, hypotheses, evidence, drivers, scenarios and indicators as one draggable map" width="100%">
+</p>
 
 <p align="center">
   <img src="docs/ach.png" alt="ACH matrix with weighted inconsistency scores, diagnosticity and sensitivity flags" width="100%">
@@ -154,6 +174,7 @@ index.html        the page: no framework, no build step, no network requests
 js/sat.js         every technique as pure functions (ACH, validator, scenarios, report …)
 js/theme.js       applies the saved light/dark choice before the page paints
 js/app.js         the interface: plain DOM, user text is only ever inserted as text
+js/graph.js       the Graph view: force layout, drag, click, focus; built with DOM calls only
 js/example.js     the worked example
 test/             node:test unit tests for sat.js
 ```

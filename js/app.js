@@ -167,6 +167,7 @@
   const SECTIONS = [
     { group: 'Project' },
     { id: 'overview', label: 'Overview', render: renderOverview },
+    { id: 'graph', label: 'Graph', render: renderGraph },
     { group: 'Explore' },
     { id: 'starburst', label: 'Starbursting', render: renderStarburst, count: () => S.starburstSummary(state.starburst).total },
     { id: 'timeline', label: 'Chronology & timeline', render: renderTimeline, count: () => state.timeline.length },
@@ -198,6 +199,22 @@
   function go(id) {
     if (location.hash.slice(1) === id) rerender();
     else location.hash = id;
+  }
+
+  /** What the Graph view needs: the project, the techniques grouped as in the sidebar, and two actions. */
+  function renderGraph() {
+    let group = '';
+    const sections = [];
+    for (const s of SECTIONS) {
+      if (s.group) group = s.group;
+      else if (s.id !== 'overview' && s.id !== 'graph') sections.push({ id: s.id, label: s.label, group, count: s.count ? s.count() : 0 });
+    }
+    const wrap = h('div', {});
+    wrap.append(h('div', { class: 'section-head' },
+      h('div', {}, h('h1', {}, 'Graph'),
+        h('p', { class: 'lede' }, 'The whole analysis as one picture. Drag nodes to arrange them, click one to see where it leads, and double-click to open it in its technique.'))));
+    wrap.append(window.SATGraph.render({ h, state: () => state, sections, go, loadExample: () => replaceState(window.EXAMPLE) }));
+    return wrap;
   }
 
   function renderNav() {
