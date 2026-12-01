@@ -421,3 +421,13 @@ test('every technique the graph links exists as a section in the app', () => {
   assert.ok(ids.size > 10);
   for (const id of ids) assert.ok(app.includes(`{ id: '${id}'`), `${id} is not a section of the app`);
 });
+
+test('circleboarding keeps the Five Ws, the H and So what', () => {
+  const s = S.normalize({ circleboard: { who: 'A', sowhat: 'B', bogus: 'x' } });
+  assert.equal(S.CIRCLE_POINTS.length, 7);
+  assert.equal(s.circleboard.who, 'A');
+  assert.equal(s.circleboard.why, '');
+  assert.equal(s.circleboard.bogus, undefined);
+  assert.equal(S.circleboardFilled(s.circleboard), 2);
+  assert.equal(S.circleboardFilled(S.normalize({}).circleboard), 0);
+});

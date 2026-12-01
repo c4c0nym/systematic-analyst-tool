@@ -493,6 +493,20 @@
   // ---------------------------------------------------------------------------------------------
   // Starbursting (Beebe & Pherson ch. 1, 9, 15)
   // ---------------------------------------------------------------------------------------------
+  // Circleboarding: the same six questions as the star, answered, plus "So what?" for the client.
+  const CIRCLE_POINTS = [
+    ['who', 'Who?', 'Who is involved or affected: actors, victims, owners, decision makers.'],
+    ['what', 'What?', 'What happened or is happening, and what is still unknown.'],
+    ['how', 'How?', 'How it was or will be done: methods, tools, access.'],
+    ['when', 'When?', 'When it started, how long it lasts, what the timing says.'],
+    ['where', 'Where?', 'Where it happens: systems, sectors, regions, networks.'],
+    ['why', 'Why?', 'Why it happens: motive, intent, opportunity.'],
+    ['sowhat', 'So what?', 'What this means for the client, and what they should care about or do.'],
+  ];
+  function circleboardFilled(cb = {}) {
+    return CIRCLE_POINTS.filter(([k]) => String(cb[k] || '').trim()).length;
+  }
+
   const STARBURST_POINTS = ['who', 'what', 'how', 'when', 'where', 'why'];
   const STARBURST_SUPPORT = {
     evidence: 'Evidence answers it',
@@ -898,6 +912,7 @@
       gaps: [],
       start: Object.fromEntries(GETTING_STARTED.map(([k]) => [k, ''])),
       starburst: Object.fromEntries(STARBURST_POINTS.map((p) => [p, []])),
+      circleboard: Object.fromEntries(CIRCLE_POINTS.map(([k]) => [k, ''])),
       timeline: [],
       mhg: { components: Object.fromEntries(MHG_COMPONENTS.map((c) => [c, { lead: '', alts: '' }])), scores: {} },
       crossImpact: {},
@@ -952,6 +967,7 @@
       gaps: arr(s.gaps).map(withId('g')),
       start: strings(base.start, s.start),
       starburst: Object.fromEntries(STARBURST_POINTS.map((p) => [p, arr(obj(s.starburst)[p]).map(withId('q'))])),
+      circleboard: Object.fromEntries(CIRCLE_POINTS.map(([k]) => [k, str(obj(s.circleboard)[k])])),
       timeline: arr(s.timeline).map(withId('t')),
       mhg: {
         components: Object.fromEntries(MHG_COMPONENTS.map((c) => [c, strings(base.mhg.components[c], obj(obj(s.mhg).components)[c])])),
@@ -1056,6 +1072,11 @@
     if (started.length) {
       out.push('## Getting started', '');
       for (const [k, q] of started) out.push(`**${q}** ${s.start[k]}`, '');
+    }
+
+    if (circleboardFilled(s.circleboard)) {
+      out.push('## Circleboarding', '');
+      for (const [k, label] of CIRCLE_POINTS) if (s.circleboard[k]) out.push(`**${label}** ${s.circleboard[k]}`, '');
     }
 
     const sb = starburstSummary(s.starburst);
@@ -1275,7 +1296,7 @@
     LIKELIHOOD, VALIDATOR_POINTS, INDICATOR_CRITERIA, INDICATOR_STATUS, validateIndicator, indicatorMomentum, indicatorFrame,
     DECEPTION_CHECKLIST, deceptionAssessment,
     keyUncertainties, analyticConfidence,
-    GETTING_STARTED, STARBURST_POINTS, STARBURST_SUPPORT, starburstSummary,
+    GETTING_STARTED, CIRCLE_POINTS, circleboardFilled, STARBURST_POINTS, STARBURST_SUPPORT, starburstSummary,
     eventTime, timelineSorted, timelineGaps,
     MHG_COMPONENTS, MHG_LIMIT, mhgOptions, mhgPermutations, mhgSentence,
     IMPACT_VALUES, crossImpactSummary, CROSS_IMPACT_ROLES,
