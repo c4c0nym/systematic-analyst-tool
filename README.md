@@ -31,13 +31,15 @@ key uncertainties with a collection requirement.
 
 ### Graph
 
-The first thing after Overview is a map of the whole analysis. Boxes are the techniques, coloured
-by group, with arrows showing which one feeds the next. Circles are what you entered in them:
+The first thing after Overview is a map of the whole analysis, laid out in one column per phase:
+Exploration, Diagnostic, Reframing, Foresight and Decision Support, then the Output. Each card is a
+technique, with arrows showing which one feeds the next. Circles are what you entered in it:
 hypotheses (H), evidence (E), assumptions (A), drivers (D), scenarios (S), indicators (I) and
 judgments (J). Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed),
-scenarios to their two drivers, and indicators to the scenario or hypothesis they point to.
+scenarios to their two drivers, and indicators to the scenario or hypothesis they point to. Those
+links between circles show when you hover or select a node, or switch on *Links between items*.
 
-- **Drag** any node to move it; it stays where you drop it. **Reset layout** unpins everything.
+- **Drag** any node to move it; it stays where you drop it. **Reset layout** puts everything back in its column.
 - **Click** a node to see the details, what it is linked to and why, then jump to it with one button.
   **Double-click** opens it in its technique.
 - **Focus** shows only the neighbourhood of the selected node, 1 to 3 steps deep. Search with `/`,
@@ -57,7 +59,8 @@ scenarios to their two drivers, and indicators to the scenario or hypothesis the
 
 | | Technique | What the tool does |
 |---|---|---|
-| **Explore** | Getting Started Checklist | What prompted the analysis, who the customer is, why it matters, what is known and when it is due |
+| **Exploration** | Circleboarding | The Five Ws and an H (who, what, how, when, where, why) plus **So what?**: a complete picture of the topic and what it means for the client |
+| | Getting Started Checklist | What prompted the analysis, who the customer is, why it matters, what is known and when it is due |
 | | Starbursting | Who / what / how / when / where / why questions around a star, each sorted by whether evidence answers it. Unanswered ones become gaps |
 | | Chronology and Timeline | Ordered events with source and confidence, **automatic detection of unusually long quiet periods**, and one click to turn an event into ACH evidence |
 | **Diagnostic** | Key Assumptions Check | Rate each assumption as solid, caveated or unsupported, record the impact if it's wrong, and flag wording ("always", "must", "based on") that hides an unchallenged assumption |
@@ -70,7 +73,7 @@ scenarios to their two drivers, and indicators to the scenario or hypothesis the
 | | **Multiple Scenarios Generation** | Every pair of selected drivers becomes a 2 × 2 futures matrix (4 drivers give 6 matrices and 24 scenarios). Rate plausibility × impact, select the most attention-deserving and mark wild cards |
 | | Quadrant Hypothesis Generation | Send any quadrant's end state to the ACH matrix as a hypothesis |
 | | Indicators + Indicators Validator | Indicators per scenario or hypothesis, scored for diagnostic power, checked against the five criteria (observable, valid, reliable, stable, unique) and tracked as not observed, emerging or observed |
-| **Challenge** | Devil's Advocacy, What If?, High-Impact/Low-Probability | Guided forms that pull in the analytic line, the leading ACH hypothesis and the riskiest assumptions |
+| **Reframing** | Devil's Advocacy, What If?, High-Impact/Low-Probability | Guided forms that pull in the analytic line, the leading ACH hypothesis and the riskiest assumptions |
 | | Premortem + Structured Self-Critique | Imagine the judgment proved wrong, then check eight elements (alternatives, assumptions, critical evidence, anomalies, deception, absence of evidence, pitfalls, confidence). Every concern becomes a key uncertainty |
 | | Red Hat Analysis | A first-person view of the adversary's situation and decisions, to avoid mirror-imaging |
 | **Decision support** | Force Field Analysis | Forces for and against, rated 1-5, with warnings for unbalanced lists and single decisive factors |

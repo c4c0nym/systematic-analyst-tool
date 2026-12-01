@@ -1,11 +1,12 @@
 /*
  * SAT graph view: the whole analysis as one map you can drag around and click through.
  *
- * Boxes are the techniques, coloured by group; circles are what you entered in them
- * (hypotheses, evidence, assumptions, drivers, scenarios, indicators, judgments). Evidence is joined
- * to the hypotheses it is consistent or inconsistent with, scenarios to their two drivers, indicators
- * to the scenario or hypothesis they point to. Positions come from a small force layout; dragging a
- * node pins it where you drop it. Everything is built from the project in memory with DOM calls and
+ * The graph is laid out in columns, one per phase (Exploration, Diagnostic, Reframing, Foresight,
+ * Decision Support, then Output). In each column every technique is a card: the technique box on top and
+ * the circles you entered in it (hypotheses, evidence, assumptions, drivers, scenarios, indicators,
+ * judgments) in a tidy grid below. Evidence is joined to the hypotheses it is consistent or inconsistent
+ * with, scenarios to their two drivers, indicators to the scenario or hypothesis they point to. The
+ * layout is fixed, not simulated, so it never shuffles; dragging a node pins it where you drop it. Everything is built from the project in memory with DOM calls and
  * text nodes (never HTML strings), so it fits the page's strict Content-Security-Policy.
  *
  * Loaded before app.js, which calls SATGraph.render(ctx) when the Graph section is opened.
@@ -39,6 +40,9 @@
     ['judgments', 'decision', 'judgments feed the decision'],
   ];
 
+  // Links between circles stay out of sight until you hover or select a node, or switch them on.
+  const ITEM_LINKS = new Set(['for', 'against', 'uses', 'signal']);
+
   const KINDS = {
     h: { name: 'Hypothesis', sec: 'ach', layer: 'diag' },
     e: { name: 'Evidence', sec: 'evidence', layer: 'diag' },
@@ -51,36 +55,21 @@
 
   const LAYERS = [
     ['flow', 'Technique flow'],
-    ['links', 'Evidence links'],
+    ['links', 'Links between items'],
     ['diag', 'Hypotheses, evidence, assumptions'],
     ['future', 'Drivers, scenarios, indicators'],
     ['out', 'Judgments'],
   ];
 
-  // Spring length and strength per edge kind.
-  const SPRING = { in: [100, 0.08], flow: [260, 0.006], for: [340, 0.0012], against: [340, 0.0012], uses: [110, 0.03], signal: [100, 0.03] };
-
   // Kept between renders, so the app re-rendering never reshuffles what the user arranged.
   const POS = new Map();
   const ui = {
     mode: 'all', depth: 2, sel: null, q: '', hist: [], histPos: -1,
-    layers: { flow: true, links: true, diag: true, future: true, out: true },
+    layers: { flow: true, links: false, diag: true, future: true, out: true },
   };
-  let raf = 0;
 
   const trunc = (t, n) => S.truncate(String(t || ''), n);
   const groupKey = (g) => String(g || '').toLowerCase().replace(/[^a-z]+/g, '');
-
-  /** Seeded random numbers, so the same project always settles into the same picture. */
-  function rng(seed) {
-    let s = seed >>> 0 || 1;
-    return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  }
-  function hash(str) {
-    let x = 2166136261;
-    for (let i = 0; i < str.length; i += 1) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); }
-    return x >>> 0;
-  }
 
   // ---------------------------------------------------------------------------------------------
   // Model: nodes and edges from the project
@@ -155,113 +144,69 @@
   function sizeNode(n) {
     if (n.kind === 't') {
       n.h = 38;
-      n.w = Math.round(n.label.length * 9.2 + 34 + (n.count ? 28 : 0));
-      n.rad = Math.max(52, n.w * 0.46);
+      n.w = Math.min(CARD_W - 30, Math.round(n.label.length * 9.2 + 34 + (n.count ? 28 : 0)));
     } else {
       n.rad = n.kind === 'h' ? 17 : 14;
     }
+    const saved = POS.get(n.id);
+    n.fixed = Boolean(saved && saved.fixed);
+    if (n.fixed) { n.x = saved.x; n.y = saved.y; }
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Layout: a small force simulation. Techniques sit on an ellipse in section order, items cluster
-  // round their technique, links pull related nodes together.
+  // Layout: one column per phase, one card per technique, items in a grid under their technique.
   // ---------------------------------------------------------------------------------------------
-  function seedPositions(model) {
-    const techs = model.nodes.filter((n) => n.kind === 't');
-    // Techniques with many items get a wider slice of the ring, so their circles have room.
-    const items = new Map();
-    for (const n of model.nodes) if (n.kind !== 't') items.set(KINDS[n.kind].sec, (items.get(KINDS[n.kind].sec) || 0) + 1);
-    const weights = techs.map((n) => 1 + (items.get(n.sec) || 0) / 5);
-    const total = weights.reduce((a, b) => a + b, 0);
-    let acc = 0;
-    techs.forEach((n, i) => {
-      const a = -Math.PI / 2 + (acc + weights[i] / 2) * 2 * Math.PI / total;
-      acc += weights[i];
-      n.reach = 92 + 7 * Math.sqrt(items.get(n.sec) || 0);
-      n.anchor = { x: Math.cos(a) * 560, y: Math.sin(a) * 340 };
+  const COL_W = 330;      // distance between column centres
+  const CARD_W = 290;
+  const CELL_W = 92;
+  const CELL_H = 74;
+  const TOP = 84;         // room for the phase header
+  const PER_ROW = 3;
+
+  function layoutLanes(model) {
+    const order = [];
+    for (const n of model.nodes) if (n.kind === 't' && !order.includes(n.group)) order.push(n.group);
+    const lanes = [];
+    const cards = [];
+    let col = 0;
+    let bottom = TOP;
+    const put = (n, x, y) => { if (!n.fixed) { n.x = x; n.y = y; } };
+    order.forEach((g, gi) => {
+      const techs = model.nodes.filter((n) => n.kind === 't' && n.group === g && n.vis);
+      if (!techs.length) return;
+      const cx = col * COL_W + COL_W / 2;
+      let y = TOP;
+      for (const t of techs) {
+        const items = model.nodes.filter((n) => n.kind !== 't' && n.vis && KINDS[n.kind].sec === t.sec);
+        const rows = Math.ceil(items.length / PER_ROW);
+        const top = y;
+        put(t, cx, top + 10 + t.h / 2);
+        items.forEach((n, i) => {
+          const r = Math.floor(i / PER_ROW);
+          const inRow = Math.min(PER_ROW, items.length - r * PER_ROW);
+          put(n, cx + ((i % PER_ROW) - (inRow - 1) / 2) * CELL_W, top + 10 + t.h + 34 + r * CELL_H);
+        });
+        const h = items.length ? 10 + t.h + 34 + (rows - 1) * CELL_H + 46 : t.h + 24;
+        cards.push({ id: t.id, x: cx - CARD_W / 2, y: top, w: CARD_W, h });
+        y = top + h + 18;
+      }
+      lanes.push({ group: g, no: gi + 1, x: col * COL_W + (COL_W - CARD_W) / 2 - 12, w: CARD_W + 24, h: y - 6, techs: techs.length });
+      bottom = Math.max(bottom, y);
+      col += 1;
     });
-    for (const n of model.nodes) {
-      sizeNode(n);
-      const saved = POS.get(n.id);
-      if (saved) { n.x = saved.x; n.y = saved.y; n.fixed = saved.fixed; n.vx = 0; n.vy = 0; continue; }
-      const r = rng(hash(n.id));
-      if (n.kind === 't') { n.x = n.anchor.x; n.y = n.anchor.y; }
-      else {
-        const home = model.byId.get(`t:${KINDS[n.kind].sec}`);
-        const a = r() * Math.PI * 2;
-        const d = 95 + r() * 40;
-        n.x = home.anchor.x + Math.cos(a) * d;
-        n.y = home.anchor.y + Math.sin(a) * d;
-      }
-      n.vx = 0; n.vy = 0; n.fixed = false;
-    }
-  }
-
-  function stepForces(model, vis, alpha, spread) {
-    const V = vis;
-    const rep = 3600 * spread;
-    for (let i = 0; i < V.length; i += 1) {
-      const p = V[i];
-      for (let j = i + 1; j < V.length; j += 1) {
-        const q = V[j];
-        let dx = q.x - p.x;
-        let dy = q.y - p.y;
-        let d2 = dx * dx + dy * dy;
-        if (d2 > 280000 * spread) continue;
-        if (d2 < 25) { dx = (i % 2 ? 1 : -1) * 3; dy = (j % 2 ? 1 : -1) * 3; d2 = 25; }
-        const d = Math.sqrt(d2);
-        const c = (p.kind === 't' ? 3 : 1) * (q.kind === 't' ? 3 : 1);
-        const f = (rep * c) / d2 * alpha;
-        const ux = dx / d;
-        const uy = dy / d;
-        if (!p.fixed) { p.vx -= ux * f; p.vy -= uy * f; }
-        if (!q.fixed) { q.vx += ux * f; q.vy += uy * f; }
-        const min = p.rad + q.rad + (p.kind === 't' || q.kind === 't' ? 10 : 7);
-        if (d < min) {
-          const push = (min - d) * 0.5;
-          if (!p.fixed) { p.x -= ux * push; p.y -= uy * push; }
-          if (!q.fixed) { q.x += ux * push; q.y += uy * push; }
-        }
-      }
-    }
-    for (const e of model.edges) {
-      const p = model.byId.get(e.a);
-      const q = model.byId.get(e.b);
-      if (!p.vis || !q.vis) continue;
-      const [len0, k] = SPRING[e.kind];
-      const hub = e.kind === 'in' ? q : null;
-      const len = (hub && hub.reach ? hub.reach : len0) * (spread > 1 ? 1.5 : 1);
-      const dx = q.x - p.x;
-      const dy = q.y - p.y;
-      const d = Math.hypot(dx, dy) || 1;
-      const f = (d - len) * k * alpha;
-      const fx = (dx / d) * f;
-      const fy = (dy / d) * f;
-      if (!p.fixed) { p.vx += fx; p.vy += fy; }
-      if (!q.fixed) { q.vx -= fx; q.vy -= fy; }
-    }
-    for (const n of V) {
-      if (n.fixed) { n.vx = 0; n.vy = 0; continue; }
-      if (n.kind === 't' && spread === 1) { n.vx += (n.anchor.x - n.x) * 0.09 * alpha; n.vy += (n.anchor.y - n.y) * 0.09 * alpha; }
-      n.vx -= n.x * 0.003 * alpha;
-      n.vy -= n.y * 0.005 * alpha;
-      n.vx *= 0.6; n.vy *= 0.6;
-      n.x += n.vx; n.y += n.vy;
-    }
+    return { lanes, cards, box: { x0: 0, y0: 0, x1: Math.max(col, 1) * COL_W, y1: bottom } };
   }
 
   // ---------------------------------------------------------------------------------------------
   // View
   // ---------------------------------------------------------------------------------------------
   function render(ctx) {
-    cancelAnimationFrame(raf);
     const { h } = ctx;
     const model = buildModel(ctx);
-    seedPositions(model);
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    model.nodes.forEach(sizeNode);
 
     let vis = [];
-    let alpha = 0;
+    let lay = { lanes: [], cards: [], box: { x0: 0, y0: 0, x1: 1, y1: 1 } };
     let hoverId = null;
     let drag = null;
     let pan = null;
@@ -279,9 +224,10 @@
     const tri = document.createElementNS(NS, 'path'); tri.setAttribute('d', 'M0 0 10 5 0 10z'); tri.setAttribute('class', 'sg-arrowhead');
     marker.append(tri); defs.append(marker); svg.append(defs);
     const vp = h('g', { class: 'sg-vp' });
+    const gBands = h('g', { class: 'sg-bands' });
     const gEdges = h('g', {});
     const gNodes = h('g', {});
-    vp.append(gEdges, gNodes);
+    vp.append(gBands, gEdges, gNodes);
     svg.append(vp);
 
     // ---- toolbar and panels -------------------------------------------------------------------
@@ -316,7 +262,7 @@
 
     // ---- nodes --------------------------------------------------------------------------------
     for (const e of model.edges) {
-      const ln = h('line', { class: `sg-e e-${e.kind}` });
+      const ln = h('path', { class: `sg-e e-${e.kind}` });
       if (e.kind === 'flow') ln.setAttribute('marker-end', 'url(#sg-arrow)');
       edgeEls.set(e, ln);
       gEdges.append(ln);
@@ -334,7 +280,7 @@
         g.append(h('circle', { class: 'sg-dot', r: n.rad }));
         if (n.lead || n.critical || n.weak || n.wild || n.cls === 'critical') g.append(h('circle', { class: 'sg-ring', r: n.rad + 3.5 }));
         g.append(h('text', { class: 'sg-c', y: 4, 'text-anchor': 'middle' }, n.code),
-          h('text', { class: 'sg-lbl', y: n.rad + 13, 'text-anchor': 'middle' }, trunc(n.title, 26)),
+          h('text', { class: 'sg-lbl', y: n.rad + 13, 'text-anchor': 'middle' }, trunc(n.title, 14)),
           h('circle', { class: 'sg-pin', cx: n.rad - 1, cy: -n.rad + 1, r: 3 }));
       }
       els.set(n.id, g);
@@ -356,7 +302,7 @@
     function computeVisible() {
       let ok = (n) => n.kind === 't' || ui.layers[KINDS[n.kind].layer];
       let set = new Set(model.nodes.filter(ok).map((n) => n.id));
-      const edgeOk = (e) => set.has(e.a) && set.has(e.b) && (e.kind !== 'flow' || ui.layers.flow) && (e.kind !== 'for' && e.kind !== 'against' || ui.layers.links);
+      const edgeOk = (e) => set.has(e.a) && set.has(e.b) && (e.kind !== 'flow' || ui.layers.flow);
       if (ui.mode === 'focus' && ui.sel && set.has(ui.sel)) {
         const seen = new Set([ui.sel]);
         let front = [ui.sel];
@@ -376,32 +322,53 @@
         ln.classList.toggle('off', !e.vis);
       }
       for (const n of model.nodes) n.g.classList.toggle('off', !n.vis);
+      lay = layoutLanes(model);
+      drawBands();
     }
 
-    function edgeEnd(n, ux, uy) {
-      if (n.kind !== 't') return n.rad + 2;
-      const tx = ux ? (n.w / 2) / Math.abs(ux) : Infinity;
-      const ty = uy ? (n.h / 2) / Math.abs(uy) : Infinity;
-      return Math.min(tx, ty) + 3;
+    /** The phase columns and technique cards behind the nodes. Rebuilt whenever the visible set changes. */
+    function drawBands() {
+      gBands.replaceChildren();
+      for (const l of lay.lanes) {
+        const key = groupKey(l.group);
+        gBands.append(h('g', { class: `sg-lane g-${key}` },
+          h('rect', { class: 'sg-lane-bg', x: l.x, y: 0, width: l.w, height: l.h + 12, rx: 12 }),
+          h('rect', { class: 'sg-lane-top', x: l.x, y: 0, width: l.w, height: 6, rx: 3 }),
+          h('text', { class: 'sg-lane-no', x: l.x + 16, y: 44 }, String(l.no)),
+          h('text', { class: 'sg-lane-name', x: l.x + 44, y: 40 }, l.group),
+          h('text', { class: 'sg-lane-sub', x: l.x + 44, y: 58 }, `${l.techs} technique${l.techs === 1 ? '' : 's'}`)));
+      }
+      for (const c of lay.cards) {
+        const t = model.byId.get(c.id);
+        gBands.append(h('rect', { class: `sg-card g-${groupKey(t.group)}`, x: c.x, y: c.y, width: c.w, height: c.h, rx: 10 }));
+      }
+    }
+
+    const reach = (n) => (n.kind === 't' ? n.w / 2 + 3 : n.rad + 3);
+    /** Curves leave and enter sideways, so they run in the gaps between the columns instead of across the cards. */
+    function edgePath(p, q) {
+      const same = Math.abs(p.x - q.x) < COL_W * 0.45;
+      const f = (v) => v.toFixed(1);
+      if (same) {
+        const x1 = p.x + reach(p);
+        const x2 = q.x + reach(q);
+        const bow = Math.max(x1, x2) + 34 + Math.min(30, Math.abs(p.y - q.y) * 0.08);
+        return `M${f(x1)} ${f(p.y)}C${f(bow)} ${f(p.y)} ${f(bow)} ${f(q.y)} ${f(x2)} ${f(q.y)}`;
+      }
+      const dir = q.x > p.x ? 1 : -1;
+      const x1 = p.x + dir * reach(p);
+      const x2 = q.x - dir * reach(q);
+      const k = Math.max(50, Math.abs(x2 - x1) * 0.5);
+      return `M${f(x1)} ${f(p.y)}C${f(x1 + dir * k)} ${f(p.y)} ${f(x2 - dir * k)} ${f(q.y)} ${f(x2)} ${f(q.y)}`;
     }
 
     function paint() {
       vp.setAttribute('transform', `translate(${view.x.toFixed(1)} ${view.y.toFixed(1)}) scale(${view.k.toFixed(3)})`);
-      svg.classList.toggle('zin', view.k >= 1.15 || ui.mode === 'focus');
+      svg.classList.toggle('zin', view.k >= 0.42 || ui.mode === 'focus');
       for (const n of vis) n.g.setAttribute('transform', `translate(${n.x.toFixed(1)} ${n.y.toFixed(1)})`);
       for (const [e, ln] of edgeEls) {
         if (!e.vis) continue;
-        const p = model.byId.get(e.a);
-        const q = model.byId.get(e.b);
-        const dx = q.x - p.x;
-        const dy = q.y - p.y;
-        const d = Math.hypot(dx, dy) || 1;
-        const ux = dx / d;
-        const uy = dy / d;
-        const s = edgeEnd(p, ux, uy);
-        const t = edgeEnd(q, ux, uy);
-        ln.setAttribute('x1', (p.x + ux * s).toFixed(1)); ln.setAttribute('y1', (p.y + uy * s).toFixed(1));
-        ln.setAttribute('x2', (q.x - ux * t).toFixed(1)); ln.setAttribute('y2', (q.y - uy * t).toFixed(1));
+        ln.setAttribute('d', edgePath(model.byId.get(e.a), model.byId.get(e.b)));
       }
       applyClasses();
       stats.textContent = `${vis.filter((n) => n.kind === 't').length} techniques · ${vis.filter((n) => n.kind !== 't').length} items · ${[...edgeEls.keys()].filter((e) => e.vis && e.kind !== 'in' && e.kind !== 'flow').length} links`;
@@ -429,6 +396,7 @@
         if (!e.vis) continue;
         const hot = focusId && (e.a === focusId || e.b === focusId);
         ln.classList.toggle('hot', Boolean(hot));
+        ln.classList.toggle('quiet', !hot && !ui.layers.links && ITEM_LINKS.has(e.kind));
         ln.classList.toggle('dim', Boolean(focusId && !hot));
       }
     }
@@ -438,14 +406,24 @@
       const W = r.width || 900;
       const H = r.height || 600;
       if (!vis.length) return;
-      let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+      let { x0, y0, x1, y1 } = lay.box;
       for (const n of vis) {
         const hw = n.kind === 't' ? n.w / 2 : n.rad + 4;
         const hh = n.kind === 't' ? n.h / 2 : n.rad + 14;
         x0 = Math.min(x0, n.x - hw); x1 = Math.max(x1, n.x + hw); y0 = Math.min(y0, n.y - hh); y1 = Math.max(y1, n.y + hh);
       }
-      const k = Math.max(0.25, Math.min(ui.mode === 'focus' ? 1.1 : 1.6, Math.min(W / (x1 - x0 + 60), H / (y1 - y0 + 70))));
-      view.k = k; view.x = W / 2 - ((x0 + x1) / 2) * k; view.y = H / 2 - ((y0 + y1) / 2) * k;
+      let k;
+      if (ui.mode === 'focus') {
+        stage.style.height = '';
+        const H2 = svg.getBoundingClientRect().height || H;
+        k = Math.max(0.25, Math.min(1.1, Math.min(W / (x1 - x0 + 60), H2 / (y1 - y0 + 70))));
+      } else {
+        // Whole graph: fit the width, then size the stage to the content so there is no empty space.
+        k = Math.max(0.25, Math.min(1.6, W / (x1 - x0 + 40)));
+        stage.style.height = `${Math.round(Math.max(420, Math.min(900, (y1 - y0) * k + 56)))}px`;
+      }
+      view.k = k; view.x = W / 2 - ((x0 + x1) / 2) * k;
+      view.y = ui.mode === 'focus' ? (svg.getBoundingClientRect().height || H) / 2 - ((y0 + y1) / 2) * k : 14 - y0 * k; // whole graph: start at the top, under the phase headers
     }
 
     function zoomAt(f, px, py) {
@@ -459,34 +437,18 @@
       view.x = r.width / 2 - n.x * view.k; view.y = r.height / 2 - n.y * view.k;
     }
 
-    // ---- simulation ---------------------------------------------------------------------------
-    function persist() { for (const n of model.nodes) POS.set(n.id, { x: n.x, y: n.y, fixed: n.fixed }); }
-    function tick() {
-      stepForces(model, vis, alpha, ui.mode === 'focus' ? 1.7 : 1);
-      alpha *= 0.985;
-      paint();
-      if (alpha > 0.02 && svg.isConnected) raf = requestAnimationFrame(tick);
-      else persist();
-    }
-    function heat(a) {
-      alpha = Math.max(alpha, a);
-      cancelAnimationFrame(raf);
-      if (reduce) { for (let i = 0; i < 260; i += 1) { stepForces(model, vis, alpha, ui.mode === 'focus' ? 1.7 : 1); alpha *= 0.985; } persist(); paint(); }
-      else raf = requestAnimationFrame(tick);
-    }
+    // ---- layout -------------------------------------------------------------------------------
+    function persist() { for (const n of model.nodes) if (n.fixed) POS.set(n.id, { x: n.x, y: n.y, fixed: true }); else POS.delete(n.id); }
     function relayout(a, refit) {
       computeVisible();
-      for (let i = 0; i < 90; i += 1) { stepForces(model, vis, 0.6, ui.mode === 'focus' ? 1.7 : 1); }
       if (refit) fit();
       syncUi();
       paint();
-      heat(a);
       renderSide();
     }
     function resetLayout() {
       POS.clear();
       for (const n of model.nodes) { n.fixed = false; }
-      seedPositions(model);
       relayout(1, true);
     }
 
@@ -572,8 +534,8 @@
       if (note) side.append(h('p', { class: 'muted small' }, note));
       if (!n) {
         put(h('h3', {}, 'How to read this'),
-          h('p', { class: 'small' }, 'Boxes are the techniques, coloured by group; arrows show which one feeds the next. Circles are what you entered in them. Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed).'),
-          h('p', { class: 'small' }, 'Drag any node to move it, and it stays where you drop it. Click one to see where it leads. Double-click a node, or use the button, to open it in its technique. Scroll to zoom, drag the background to pan.'));
+          h('p', { class: 'small' }, 'The columns are the five phases of an analysis, plus the output. Each card is a technique, and the circles in it are what you entered there. Arrows show which technique feeds the next. Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed).'),
+          h('p', { class: 'small' }, 'Drag any node to move it, and it stays where you drop it (Reset layout puts everything back). Click one to see where it leads. Double-click a node, or use the button, to open it in its technique. Scroll to zoom, drag the background to pan.'));
         if (model.empty) {
           put(h('div', { class: 'sg-sec' }, h('p', { class: 'small' }, 'Your project is still empty, so only the techniques show. Load the worked example to see them filled in.'),
             h('button', { type: 'button', class: 'primary', onclick: ctx.loadExample }, 'Load the worked example')));
@@ -600,7 +562,7 @@
       put(h('div', { class: 'sg-actions' },
         h('button', { type: 'button', class: 'primary', onclick: () => open(n) }, `Open ${target}`),
         h('button', { type: 'button', onclick: () => setMode(ui.mode === 'focus' ? 'all' : 'focus') }, ui.mode === 'focus' ? 'Show everything' : 'Focus here'),
-        n.fixed ? h('button', { type: 'button', onclick: () => { n.fixed = false; persist(); heat(0.5); renderSide(); } }, 'Unpin') : null));
+        n.fixed ? h('button', { type: 'button', onclick: () => { n.fixed = false; persist(); relayout(0, false); } }, 'Unpin') : null));
     }
     function byTitle(secId) { const t = model.byId.get(`t:${secId}`); return t ? t.label : secId; }
 
@@ -627,7 +589,7 @@
         const w = toWorld(p);
         drag.n.x = w.x + drag.dx; drag.n.y = w.y + drag.dy; drag.n.fixed = true; drag.n.vx = 0; drag.n.vy = 0;
         svg.classList.add('dragging');
-        heat(0.35); paint();
+        paint();
       } else if (pan && ev.pointerId === pan.id) {
         if (Math.hypot(p.x - pan.sx, p.y - pan.sy) > 3) pan.moved = true;
         view.x = pan.vx + (p.x - pan.sx); view.y = pan.vy + (p.y - pan.sy);
@@ -690,11 +652,10 @@
 
     // ---- start --------------------------------------------------------------------------------
     computeVisible();
-    for (let i = 0; i < (POS.size ? 40 : 260); i += 1) stepForces(model, vis, Math.max(0.05, 1 - i / 200), 1);
     syncUi();
     renderSide();
     // The stage has no size until it is in the page, so fit on the next frame.
-    requestAnimationFrame(() => { fit(); paint(); persist(); if (!reduce) heat(0.25); });
+    requestAnimationFrame(() => { fit(); paint(); });
     return root;
   }
 

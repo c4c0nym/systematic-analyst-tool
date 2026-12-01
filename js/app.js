@@ -168,21 +168,22 @@
     { group: 'Project' },
     { id: 'overview', label: 'Overview', render: renderOverview },
     { id: 'graph', label: 'Graph', render: renderGraph },
-    { group: 'Explore' },
+    { group: 'Exploration Techniques' },
+    { id: 'circleboard', label: 'Circleboarding', render: renderCircleboard, count: () => S.circleboardFilled(state.circleboard) },
     { id: 'starburst', label: 'Starbursting', render: renderStarburst, count: () => S.starburstSummary(state.starburst).total },
     { id: 'timeline', label: 'Chronology & timeline', render: renderTimeline, count: () => state.timeline.length },
-    { group: 'Diagnostic' },
+    { group: 'Diagnostic Techniques' },
     { id: 'assumptions', label: 'Key Assumptions Check', render: renderAssumptions, count: () => state.assumptions.length },
     { id: 'evidence', label: 'Quality of Information', render: renderEvidence, count: () => state.evidence.length },
     { id: 'ach', label: 'Competing Hypotheses', render: renderACH, count: () => state.hypotheses.length },
     { id: 'deception', label: 'Deception Detection', render: renderDeception },
-    { group: 'Foresight' },
+    { group: 'Foresight Techniques' },
     { id: 'drivers', label: 'Key drivers', render: renderDrivers, count: () => state.drivers.length },
     { id: 'scenarios', label: 'Multiple scenarios', render: renderScenarios, count: () => S.scenarioList(state.scenarios, state.drivers, state.scenarioDrivers).length },
     { id: 'indicators', label: 'Indicators', render: renderIndicators, count: () => state.indicators.length },
-    { group: 'Challenge' },
+    { group: 'Reframing Techniques' },
     { id: 'challenge', label: 'Contrarian techniques', render: renderChallenge },
-    { group: 'Decision support' },
+    { group: 'Decision Support' },
     { id: 'decision', label: 'Decision support', render: renderDecision },
     { group: 'Output' },
     { id: 'uncertainties', label: 'Key uncertainties', render: renderUncertainties, count: () => S.keyUncertainties(state).length },
@@ -331,6 +332,7 @@
 
     // Workflow, after the Primer's "timeline for using analytic techniques"
     const steps = [
+      ['Starting out', 'circleboard', 'Circleboard the topic: the Five Ws, the H and So what?', S.circleboardFilled(state.circleboard) >= 6],
       ['Starting out', 'starburst', 'Starburst the question: who, what, how, when, where, why', S.starburstSummary(state.starburst).total >= 6],
       ['Starting out', 'timeline', 'Build the chronology', state.timeline.length >= 3],
       ['Starting out', 'assumptions', 'List and challenge key assumptions', state.assumptions.some((a) => a.rating)],
@@ -1073,6 +1075,28 @@
       }),
       h('text', { x: 130, y: 128, 'text-anchor': 'middle', class: 'center' }, 'Ask, don\'t'),
       h('text', { x: 130, y: 142, 'text-anchor': 'middle', class: 'center' }, 'answer yet'));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Circleboarding
+  // -------------------------------------------------------------------------------------------
+  function renderCircleboard() {
+    const wrap = h('div', {});
+    wrap.append(h('h1', {}, 'Circleboarding'),
+      h('p', { class: 'lede' }, 'Answer the journalistic Five Ws and an H (who, what, how, when, where, why) and add one more question: So what? Together they build a complete picture of the topic and show what it means for the client.'),
+      method('How to do it', [
+        'Write down what you know for each of the six questions. Leave a box empty when you do not know: that is a gap.',
+        'Finish with So what?: why does this matter to the client, and what should they do or watch?',
+        'Questions you cannot answer yet become starting points for Starbursting and for collection.',
+      ]));
+    wrap.append(h('div', { class: 'grid two' }, S.CIRCLE_POINTS.map(([k, label, hint]) =>
+      h('div', { class: `card${k === 'sowhat' ? ' accent' : ''}` }, h('h2', {}, label),
+        labelled(hint, field(state.circleboard, k, { multi: true, rows: 3, placeholder: label, label }))))));
+    const empty = S.CIRCLE_POINTS.filter(([k]) => !String(state.circleboard[k]).trim()).map(([, l]) => l);
+    if (empty.length && empty.length < S.CIRCLE_POINTS.length) {
+      wrap.append(h('div', { class: 'card' }, h('p', {}, `Still open: ${empty.join(' ')}`)));
+    }
+    return wrap;
   }
 
   function renderStarburst() {

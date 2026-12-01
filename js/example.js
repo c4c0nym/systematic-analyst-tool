@@ -125,6 +125,15 @@
       known: 'HMI and firewall logs, the operator\'s statement, the Telegram post, the ISAC\'s notes on the channel. An IR team is on site.',
       deadline: 'Initial assessment to the CISO and ISAC within 48 hours.',
     },
+    circleboard: {
+      who: 'A hacktivist channel claims it; the access path used a former contractor’s account. The utility, its operators and downstream water consumers are affected.',
+      what: 'A dosing setpoint on the HMI was changed remotely and reverted by an operator. No harm to water quality is confirmed.',
+      how: 'A remote HMI session over VNC with a valid but stale password; no exploit is visible in the logs.',
+      when: 'Alarm at 03:15 on 3 March, public claim two hours later. The session lasted about 11 minutes.',
+      where: 'One treatment site, through an internet-exposed HMI. Other utilities with the same exposure are at risk.',
+      why: 'Unclear. The claim suggests publicity; the targeted setpoint suggests intent to show impact. Not yet established.',
+      sowhat: 'The CISO must close the exposed access and decide on disclosure; the ISAC should warn peers within 48 hours.',
+    },
     starburst: {
       who: [
         { id: 'q1', text: 'Who knew the former contractor\'s account still worked?', support: 'none' },
