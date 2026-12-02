@@ -5,7 +5,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/sat.test.js"
+    "test": "node --test test/"
   },
   "engines": {
     "node": ">=18"

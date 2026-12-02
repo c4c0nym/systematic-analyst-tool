@@ -1371,24 +1371,40 @@
   // -------------------------------------------------------------------------------------------
   // Report
   // -------------------------------------------------------------------------------------------
+  let reportTab = 'report';
   function renderReport() {
     const md = S.buildReport(state);
     const status = h('span', { class: 'small muted', 'aria-live': 'polite' });
     const wrap = h('div', {});
-    wrap.append(h('h1', {}, 'Report'),
-      h('p', { class: 'lede' }, 'A Markdown write-up of every technique, for a ticket, wiki, TIP note or finished intelligence product. Check the wording before you send it: the scores support your judgment, they do not replace it.'),
-      h('div', { class: 'toolbar' },
+    const tabs = [['report', 'Report'], ['markdown', 'Markdown']];
+    const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Report view' },
+      ...tabs.map(([id, label]) => h('button', {
+        type: 'button', role: 'tab', id: `rtab-${id}`, 'aria-selected': String(reportTab === id), 'aria-controls': 'report-panel',
+        onclick: () => { reportTab = id; rerender(); },
+      }, label)));
+    let toolbar;
+    let body;
+    if (reportTab === 'markdown') {
+      toolbar = h('div', { class: 'toolbar' },
         h('button', { type: 'button', class: 'primary', onclick: () => download(`${slug(state.meta.title)}.md`, md, 'text/markdown') }, 'Download Markdown'),
         h('button', {
           type: 'button',
           onclick: async () => {
             try { await navigator.clipboard.writeText(md); status.textContent = 'Copied.'; } catch { status.textContent = 'Copy failed; select the text and copy it manually.'; }
           },
-        }, 'Copy'),
-        h('button', { type: 'button', onclick: exportProject }, 'Save project (JSON)'),
-        h('button', { type: 'button', onclick: () => window.print() }, 'Print'),
-        status),
-      h('pre', { class: 'report' }, md));
+        }, 'Copy Markdown'),
+        status);
+      body = h('pre', { class: 'report' }, md);
+    } else {
+      toolbar = h('div', { class: 'toolbar' },
+        h('button', { type: 'button', class: 'primary', onclick: () => window.print() }, 'Print or save as PDF'),
+        h('button', { type: 'button', onclick: exportProject }, 'Save project (JSON)'));
+      body = h('article', { class: 'doc' }, ...window.MDView.toDom(md, h));
+    }
+    wrap.append(h('h1', {}, 'Report'),
+      h('p', { class: 'lede' }, 'A write-up of every technique, for a ticket, wiki, TIP note or finished intelligence product. Check the wording before you send it: the scores support your judgment, they do not replace it.'),
+      tabBar, toolbar,
+      h('div', { id: 'report-panel', role: 'tabpanel', 'aria-labelledby': `rtab-${reportTab}` }, body));
     return wrap;
   }
 

@@ -221,6 +221,29 @@ td textarea { min-width: 220px; }
 /* Report */
 pre.report { white-space: pre-wrap; font: 13px/1.5 var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; max-height: 70vh; overflow: auto; }
 
+/* Report as a document */
+.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); margin: 1rem 0 .8rem; }
+.tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: .5rem 1.1rem; color: var(--muted); font-weight: 600; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--teal); }
+.doc { max-width: 860px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-top: 6px solid var(--teal); border-radius: var(--radius);
+  padding: 2.4rem 2.8rem 2.6rem; line-height: 1.6; font-size: 1rem; box-shadow: 0 1px 3px rgba(0, 0, 0, .06); overflow-wrap: anywhere; }
+.doc h1 { font-size: 1.75rem; line-height: 1.25; margin: 0 0 .9rem; padding-bottom: .7rem; border-bottom: 1px solid var(--line); }
+.doc h2 { font-size: 1.25rem; margin: 2.1rem 0 .7rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); color: var(--ink); }
+.doc h3 { font-size: .8rem; margin: 1.5rem 0 .5rem; text-transform: uppercase; letter-spacing: .07em; color: var(--teal); }
+.doc p { margin: .55rem 0; }
+.doc ul { margin: .5rem 0; padding-left: 1.3rem; }
+.doc li { margin: .3rem 0; }
+.doc hr { border: 0; border-top: 1px solid var(--line); margin: 2rem 0 1rem; }
+.doc hr + p { color: var(--muted); font-size: .85rem; }
+.doc code { font: .88em var(--mono); background: var(--soft); padding: .08em .35em; border-radius: 4px; }
+.doc-table { overflow-x: auto; margin: .8rem 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.doc-table table { width: 100%; border-collapse: collapse; font-size: .88rem; line-height: 1.45; }
+.doc-table th { text-align: left; background: var(--soft); font-size: .72rem; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: .5rem .7rem; white-space: nowrap; }
+.doc-table td:first-child { min-width: 5rem; }
+.doc-table td { padding: .5rem .7rem; border-top: 1px solid var(--line); vertical-align: top; }
+.doc-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--soft) 45%, transparent); }
+@media (max-width: 860px) { .doc { padding: 1.3rem 1.1rem 1.5rem; } }
+
 /* Workflow timeline */
 .steps { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
 .steps li { display: grid; grid-template-columns: 26px 1fr auto; gap: .6rem; align-items: center; }
@@ -242,6 +265,9 @@ pre.report { white-space: pre-wrap; font: 13px/1.5 var(--mono); background: var(
   .topbar .actions, .sidebar, .toolbar, button { display: none !important; }
   .layout { display: block; }
   pre.report { max-height: none; border: 0; }
+  .tabs { display: none; }
+  .doc { border: 0; box-shadow: none; max-width: none; padding: 0; }
+  .doc-table { break-inside: avoid; }
 }
 
 /* Theme toggle */

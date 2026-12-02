@@ -141,12 +141,43 @@
     return { nodes, edges, byId, adj, empty: nodes.every((n) => n.kind === 't') };
   }
 
+  let measureCtx = null;
+  /** Width of a text in px for a font such as "600 16px system-ui". Falls back to a per-character estimate. */
+  function textWidth(text, font) {
+    try {
+      if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+      const family = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
+      measureCtx.font = font.replace('FAMILY', family);
+      const w = measureCtx.measureText(text).width;
+      if (w > 0) return w;
+    } catch (err) { /* no canvas: estimate */ }
+    return text.length * 0.56 * (parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)[1]) || 12);
+  }
+  /** The longest start of the text that fits in maxW, with an ellipsis when something was cut. */
+  function clip(text, font, maxW) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (textWidth(t, font) <= maxW) return t;
+    let lo = 0;
+    let hi = t.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (textWidth(`${t.slice(0, mid).trimEnd()}…`, font) <= maxW) lo = mid; else hi = mid - 1;
+    }
+    return `${t.slice(0, lo).trimEnd()}…`;
+  }
+  const TECH_FONT = '600 16px FAMILY';
+  const LBL_FONT = '400 11.5px FAMILY';
+  const LBL_MAX = 84;
+
   function sizeNode(n) {
     if (n.kind === 't') {
       n.h = 38;
-      n.w = Math.min(CARD_W - 30, Math.round(n.label.length * 9.2 + 34 + (n.count ? 28 : 0)));
+      const room = CARD_W - 40 - (n.count ? 30 : 0);          // inside the box: the colour bar on the left, the count on the right
+      n.text = clip(n.label, TECH_FONT, room);
+      n.w = Math.min(CARD_W - 24, Math.round(textWidth(n.text, TECH_FONT) + 40 + (n.count ? 30 : 0)));
     } else {
       n.rad = n.kind === 'h' ? 17 : 14;
+      n.text = clip(n.title, LBL_FONT, LBL_MAX);
     }
     const saved = POS.get(n.id);
     n.fixed = Boolean(saved && saved.fixed);
@@ -162,6 +193,8 @@
   const CELL_H = 74;
   const TOP = 84;         // room for the phase header
   const PER_ROW = 3;
+  const LANES_PER_ROW = 3;
+  const ROW_GAP = 26;
 
   function layoutLanes(model) {
     const order = [];
@@ -170,12 +203,18 @@
     const cards = [];
     let col = 0;
     let bottom = TOP;
-    const put = (n, x, y) => { if (!n.fixed) { n.x = x; n.y = y; } };
+    let rowTop = 0;      // where the current row of lanes starts
+    let rowBottom = 0;
+    const focus = ui.mode === 'focus';
+    // A node you pinned by dragging stays there in the whole graph; the focus view always lays itself out.
+    const put = (n, x, y) => { if (focus || !n.fixed) { n.x = x; n.y = y; } };
     order.forEach((g, gi) => {
       const techs = model.nodes.filter((n) => n.kind === 't' && n.group === g && n.vis);
       if (!techs.length) return;
-      const cx = col * COL_W + COL_W / 2;
-      let y = TOP;
+      const slot = col % LANES_PER_ROW;
+      if (col > 0 && slot === 0) { rowTop = rowBottom + ROW_GAP; rowBottom = rowTop; }
+      const cx = slot * COL_W + COL_W / 2;
+      let y = rowTop + TOP;
       for (const t of techs) {
         const items = model.nodes.filter((n) => n.kind !== 't' && n.vis && KINDS[n.kind].sec === t.sec);
         const rows = Math.ceil(items.length / PER_ROW);
@@ -190,11 +229,12 @@
         cards.push({ id: t.id, x: cx - CARD_W / 2, y: top, w: CARD_W, h });
         y = top + h + 18;
       }
-      lanes.push({ group: g, no: gi + 1, x: col * COL_W + (COL_W - CARD_W) / 2 - 12, w: CARD_W + 24, h: y - 6, techs: techs.length });
+      lanes.push({ group: g, no: gi + 1, x: slot * COL_W + (COL_W - CARD_W) / 2 - 12, y: rowTop, w: CARD_W + 24, h: y - rowTop - 6, techs: techs.length });
+      rowBottom = Math.max(rowBottom, y);
       bottom = Math.max(bottom, y);
       col += 1;
     });
-    return { lanes, cards, box: { x0: 0, y0: 0, x1: Math.max(col, 1) * COL_W, y1: bottom } };
+    return { lanes, cards, box: { x0: 0, y0: 0, x1: Math.max(Math.min(col, LANES_PER_ROW), 1) * COL_W, y1: bottom } };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -237,7 +277,11 @@
     const search = h('input', { type: 'search', placeholder: 'Find a technique or item   ( / )', 'aria-label': 'Find in the graph', autocomplete: 'off', spellcheck: 'false', value: ui.q });
     const btnAll = h('button', { type: 'button', onclick: () => setMode('all') }, 'Whole graph');
     const btnFocus = h('button', { type: 'button', onclick: () => setMode('focus') }, 'Focus');
-    const depthSel = h('select', { 'aria-label': 'Focus depth', onchange: (ev) => { ui.depth = Number(ev.target.value); relayout(0.7, true); } },
+    const depthSel = h('select', { 'aria-label': 'Focus depth', onchange: (ev) => {
+        ui.depth = Number(ev.target.value);
+        if (ui.mode !== 'focus') { if (ui.sel) { setMode('focus'); } else { renderSide('Select a node first, then choose a depth to see its neighbourhood.'); } return; }
+        relayout(0.7, true);
+      } },
       [1, 2, 3].map((d) => h('option', { value: d, selected: d === ui.depth ? 'selected' : null }, d)));
     const btnBack = h('button', { type: 'button', title: 'Back to the previous node', onclick: back }, '← Back');
     const stage = h('div', { class: 'sg-stage' }, svg, stats);
@@ -274,13 +318,13 @@
       if (n.kind === 't') {
         g.append(h('rect', { class: 'sg-box', x: -n.w / 2, y: -n.h / 2, width: n.w, height: n.h, rx: 7 }),
           h('rect', { class: 'sg-bar-g', x: -n.w / 2, y: -n.h / 2, width: 6, height: n.h, rx: 2 }),
-          h('text', { class: 'sg-t', x: n.count ? -10 : 2, y: 5.5, 'text-anchor': 'middle' }, n.label));
+          h('text', { class: 'sg-t', x: n.count ? -8 : 2, y: 5.5, 'text-anchor': 'middle' }, n.text));
         if (n.count) g.append(h('text', { class: 'sg-cnt', x: n.w / 2 - 17, y: 5, 'text-anchor': 'middle' }, n.count));
       } else {
         g.append(h('circle', { class: 'sg-dot', r: n.rad }));
         if (n.lead || n.critical || n.weak || n.wild || n.cls === 'critical') g.append(h('circle', { class: 'sg-ring', r: n.rad + 3.5 }));
         g.append(h('text', { class: 'sg-c', y: 4, 'text-anchor': 'middle' }, n.code),
-          h('text', { class: 'sg-lbl', y: n.rad + 13, 'text-anchor': 'middle' }, trunc(n.title, 14)),
+          h('text', { class: 'sg-lbl', y: n.rad + 13, 'text-anchor': 'middle' }, n.text),
           h('circle', { class: 'sg-pin', cx: n.rad - 1, cy: -n.rad + 1, r: 3 }));
       }
       els.set(n.id, g);
@@ -303,6 +347,7 @@
       let ok = (n) => n.kind === 't' || ui.layers[KINDS[n.kind].layer];
       let set = new Set(model.nodes.filter(ok).map((n) => n.id));
       const edgeOk = (e) => set.has(e.a) && set.has(e.b) && (e.kind !== 'flow' || ui.layers.flow);
+      if (ui.mode === 'focus' && !(ui.sel && set.has(ui.sel))) ui.mode = 'all';   // nothing to focus on any more
       if (ui.mode === 'focus' && ui.sel && set.has(ui.sel)) {
         const seen = new Set([ui.sel]);
         let front = [ui.sel];
@@ -312,6 +357,10 @@
             for (const [other, e] of model.adj.get(id)) if (!seen.has(other) && set.has(other) && edgeOk(e)) { seen.add(other); next.push(other); }
           }
           front = next;
+        }
+        for (const id of [...seen]) {
+          const n = model.byId.get(id);
+          if (n.kind !== 't') { const t = `t:${KINDS[n.kind].sec}`; if (model.byId.has(t)) seen.add(t); }
         }
         set = seen;
       }
@@ -332,11 +381,11 @@
       for (const l of lay.lanes) {
         const key = groupKey(l.group);
         gBands.append(h('g', { class: `sg-lane g-${key}` },
-          h('rect', { class: 'sg-lane-bg', x: l.x, y: 0, width: l.w, height: l.h + 12, rx: 12 }),
-          h('rect', { class: 'sg-lane-top', x: l.x, y: 0, width: l.w, height: 6, rx: 3 }),
-          h('text', { class: 'sg-lane-no', x: l.x + 16, y: 44 }, String(l.no)),
-          h('text', { class: 'sg-lane-name', x: l.x + 44, y: 40 }, l.group),
-          h('text', { class: 'sg-lane-sub', x: l.x + 44, y: 58 }, `${l.techs} technique${l.techs === 1 ? '' : 's'}`)));
+          h('rect', { class: 'sg-lane-bg', x: l.x, y: l.y, width: l.w, height: l.h + 12, rx: 12 }),
+          h('rect', { class: 'sg-lane-top', x: l.x, y: l.y, width: l.w, height: 6, rx: 3 }),
+          h('text', { class: 'sg-lane-no', x: l.x + 16, y: l.y + 44 }, String(l.no)),
+          h('text', { class: 'sg-lane-name', x: l.x + 44, y: l.y + 40 }, l.group),
+          h('text', { class: 'sg-lane-sub', x: l.x + 44, y: l.y + 58 }, `${l.techs} technique${l.techs === 1 ? '' : 's'}`)));
       }
       for (const c of lay.cards) {
         const t = model.byId.get(c.id);
@@ -419,8 +468,8 @@
         k = Math.max(0.25, Math.min(1.1, Math.min(W / (x1 - x0 + 60), H2 / (y1 - y0 + 70))));
       } else {
         // Whole graph: fit the width, then size the stage to the content so there is no empty space.
-        k = Math.max(0.25, Math.min(1.6, W / (x1 - x0 + 40)));
-        stage.style.height = `${Math.round(Math.max(420, Math.min(900, (y1 - y0) * k + 56)))}px`;
+        k = Math.max(0.25, Math.min(1.25, W / (x1 - x0 + 40)));
+        stage.style.height = `${Math.round(Math.max(420, Math.min(1500, (y1 - y0) * k + 56)))}px`;
       }
       view.k = k; view.x = W / 2 - ((x0 + x1) / 2) * k;
       view.y = ui.mode === 'focus' ? (svg.getBoundingClientRect().height || H) / 2 - ((y0 + y1) / 2) * k : 14 - y0 * k; // whole graph: start at the top, under the phase headers
@@ -466,13 +515,14 @@
     function setMode(m) {
       if (m === 'focus' && !ui.sel) { renderSide('Select a node first, then choose Focus to see only its neighbourhood.'); return; }
       ui.mode = m;
+      if (m === 'all') stage.style.height = '';
       relayout(0.8, true);
     }
     function syncUi() {
       btnAll.classList.toggle('on', ui.mode === 'all');
       btnFocus.classList.toggle('on', ui.mode === 'focus');
       btnBack.disabled = ui.histPos <= 0;
-      depthSel.disabled = ui.mode !== 'focus';
+      depthSel.value = String(ui.depth);
     }
     function open(n) { ctx.go(n.kind === 't' ? n.sec : KINDS[n.kind].sec); }
 
@@ -534,7 +584,7 @@
       if (note) side.append(h('p', { class: 'muted small' }, note));
       if (!n) {
         put(h('h3', {}, 'How to read this'),
-          h('p', { class: 'small' }, 'The columns are the five phases of an analysis, plus the output. Each card is a technique, and the circles in it are what you entered there. Arrows show which technique feeds the next. Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed).'),
+          h('p', { class: 'small' }, 'The panels are the five phases of an analysis, plus the output, numbered in reading order. Each card is a technique, and the circles in it are what you entered there. Arrows show which technique feeds the next. Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed).'),
           h('p', { class: 'small' }, 'Drag any node to move it, and it stays where you drop it (Reset layout puts everything back). Click one to see where it leads. Double-click a node, or use the button, to open it in its technique. Scroll to zoom, drag the background to pan.'));
         if (model.empty) {
           put(h('div', { class: 'sg-sec' }, h('p', { class: 'small' }, 'Your project is still empty, so only the techniques show. Load the worked example to see them filled in.'),
@@ -587,7 +637,7 @@
         if (!drag.moved && Math.hypot(p.x - drag.sx, p.y - drag.sy) < 4) return;
         drag.moved = true;
         const w = toWorld(p);
-        drag.n.x = w.x + drag.dx; drag.n.y = w.y + drag.dy; drag.n.fixed = true; drag.n.vx = 0; drag.n.vy = 0;
+        drag.n.x = w.x + drag.dx; drag.n.y = w.y + drag.dy; drag.n.fixed = ui.mode !== 'focus'; drag.n.vx = 0; drag.n.vy = 0;
         svg.classList.add('dragging');
         paint();
       } else if (pan && ev.pointerId === pan.id) {
@@ -605,7 +655,7 @@
         const { n, moved } = drag;
         drag = null;
         svg.classList.remove('dragging');
-        if (moved) { persist(); renderSide(); } else {
+        if (moved) { if (ui.mode !== 'focus') persist(); renderSide(); } else {
           const now = Date.now();
           if (lastTap.id === n.id && now - lastTap.t < 380) { lastTap = { id: null, t: 0 }; open(n); return; }
           lastTap = { id: n.id, t: now };
@@ -614,7 +664,7 @@
       } else if (pan && ev.pointerId === pan.id) {
         const { moved } = pan;
         pan = null;
-        if (!moved && ui.sel) select(null);
+        if (!moved && ui.sel && ui.mode !== 'focus') select(null);
       }
     }
     svg.addEventListener('pointerup', release);
@@ -625,7 +675,7 @@
       const g = ev.target.closest && ev.target.closest('.sg-n');
       if (!g) return;
       if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); select(g.dataset.id, { center: true }); }
-      if (ev.key === 'Escape') select(null);
+      if (ev.key === 'Escape') { if (ui.mode === 'focus') setMode('all'); else select(null); }
     });
     svg.addEventListener('focusin', (ev) => { const g = ev.target.closest('.sg-n'); if (g) { hoverId = g.dataset.id; applyClasses(); } });
     svg.addEventListener('focusout', () => { hoverId = null; applyClasses(); });
