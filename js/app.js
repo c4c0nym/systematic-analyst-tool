@@ -130,16 +130,24 @@
     state.meta.updated = new Date().toISOString();
     clearTimeout(saveTimer);
     $('#save-state').textContent = 'Saving…';
-    saveTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORE_KEY, JSON.stringify(state));
-        $('#save-state').textContent = 'Saved in this browser';
-      } catch (err) {
-        $('#save-state').textContent = 'Not saved (storage unavailable)';
-      }
-    }, 300);
+    saveTimer = setTimeout(writeNow, 300);
     updateTopbar();
   }
+
+  function writeNow() {
+    saveTimer = null;
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      $('#save-state').textContent = 'Saved in this browser';
+    } catch (err) {
+      $('#save-state').textContent = 'Not saved (storage unavailable)';
+    }
+  }
+
+  // The save is debounced, so write a pending change at once when the page is hidden or closed.
+  function flushSave() { if (saveTimer) { clearTimeout(saveTimer); writeNow(); } }
+  window.addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 
   function replaceState(next) {
     state = S.normalize(next);
@@ -1388,7 +1396,7 @@
   // Top bar actions
   // -------------------------------------------------------------------------------------------
   function exportProject() {
-    download(`${slug(state.meta.title)}.cti.json`, `${JSON.stringify(state, null, 2)}\n`, 'application/json');
+    download(`${slug(state.meta.title)}.sat.json`, `${JSON.stringify(state, null, 2)}\n`, 'application/json');
   }
 
   $('#btn-export').addEventListener('click', exportProject);
@@ -1414,7 +1422,7 @@
   });
 
   window.addEventListener('storage', (ev) => {
-    if (ev.key === STORE_KEY) { state = loadStored(); rerender(); }
+    if (ev.key === STORE_KEY) { state = loadStored(); renderNav(); rerender(); }
   });
 
   // Theme toggle: an explicit choice is remembered; without one the system setting applies.

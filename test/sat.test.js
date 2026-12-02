@@ -431,3 +431,28 @@ test('circleboarding keeps the Five Ws, the H and So what', () => {
   assert.equal(S.circleboardFilled(s.circleboard), 2);
   assert.equal(S.circleboardFilled(S.normalize({}).circleboard), 0);
 });
+
+test('report escapes raw HTML in titles, tables and free text', () => {
+  const st = S.normalize({ meta: { title: '<img src=x onerror=alert(1)>', question: '<b>q</b>' }, evidence: [{ id: 'e1', text: 'a <script>x</script>' }], hypotheses: [{ id: 'h1', text: 'h' }] });
+  const md = S.buildReport(st);
+  assert.ok(!/<(img|b|script)/i.test(md));
+  assert.ok(md.includes('&lt;img'));
+});
+
+test('an unrated ACH matrix gets a clear bottom line and no confidence level', () => {
+  const st = S.normalize({ hypotheses: [{ id: 'h1', text: 'a' }, { id: 'h2', text: 'b' }], evidence: [{ id: 'e1', text: 'x' }] });
+  assert.equal(S.analyticConfidence(st).level, 'Not assessed');
+  assert.match(S.buildReport(st), /not rated yet/);
+});
+
+test('impossible calendar dates are not treated as dates', () => {
+  assert.equal(S.eventTime({ date: '2026-02-31' }), null);
+  assert.notEqual(S.eventTime({ date: '2026-02-28' }), null);
+});
+
+test('quality check flags D reliability and doubtful (4) information', () => {
+  const warn = (e) => S.qualityChecks([{ id: 'e', text: 't', source: 's', ...e }], {}, []).some((i) => i.level === 'warn');
+  assert.ok(warn({ reliability: 'D' }));
+  assert.ok(warn({ infoCredibility: '4' }));
+  assert.ok(!warn({ reliability: 'B', infoCredibility: '2' }));
+});

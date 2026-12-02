@@ -90,7 +90,7 @@
       if (d.value >= 2 && !e.corroborated) {
         issues.push({ id: e.id, level: 'info', text: `${label} is diagnostic and not corroborated by an independent source.` });
       }
-      if (e.reliability === 'E' || ['5'].includes(String(e.infoCredibility))) {
+      if (['D', 'E'].includes(e.reliability) || ['4', '5'].includes(String(e.infoCredibility))) {
         issues.push({ id: e.id, level: 'warn', text: `${label} is graded ${e.reliability || ''}${e.infoCredibility || ''}: check whether it should stay in the analysis.` });
       }
       if (!e.source) issues.push({ id: e.id, level: 'info', text: `${label} has no source recorded.` });
@@ -535,7 +535,8 @@
     if (!e.date || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) return null;
     const t = /^\d{2}:\d{2}$/.test(e.time || '') ? e.time : '00:00';
     const ms = Date.parse(`${e.date}T${t}:00Z`);
-    return Number.isNaN(ms) ? null : ms;
+    if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== e.date) return null; // e.g. 2026-02-31
+    return ms;
   }
 
   /** Dated events in order, undated ones last (they still need a date). */
@@ -846,9 +847,12 @@
       return { level: 'Not assessed', score: 0, reasons: ['Add hypotheses and evidence and rate the ACH matrix first.'] };
     }
     const s = achSummary(hypotheses, evidence, ratings);
+    if (!s.leaders.length) {
+      return { level: 'Not assessed', score: 0, reasons: [{ sign: -1, text: 'The ACH matrix is not rated yet.' }] };
+    }
     if (s.leaders.length !== 1) {
       score -= 2;
-      reasons.push({ sign: -1, text: `${s.leaders.length || 'No'} hypotheses share the lowest inconsistency score; the evidence does not separate them.` });
+      reasons.push({ sign: -1, text: `${s.leaders.length} hypotheses share the lowest inconsistency score; the evidence does not separate them.` });
     } else if (s.margin >= 2) {
       score += 2;
       reasons.push({ sign: 1, text: `The leading hypothesis is clearly ahead (margin ${s.margin}).` });
@@ -1012,8 +1016,11 @@
     return t.length > n ? `${t.slice(0, n - 1)}…` : t;
   }
 
+  /** Neutralise raw HTML so the report is safe to paste into wikis and tickets that render it. */
+  const noHtml = (text) => text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
   function cell(text) {
-    return str(text).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>') || ' ';
+    return noHtml(str(text)).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>') || ' ';
   }
 
   function table(headers, rows) {
@@ -1047,6 +1054,8 @@
         out.push(`The hypothesis with the least inconsistent evidence is **${hName(sum.leaders[0])}** (analytic confidence: **${conf.level}**).`);
       } else if (sum.leaders.length > 1) {
         out.push(`The evidence does not separate ${sum.leaders.map(hName).join(' and ')} (analytic confidence: **${conf.level}**).`);
+      } else {
+        out.push('_The ACH matrix is not rated yet, so there is no conclusion._');
       }
       out.push('');
       for (const r of conf.reasons) if (r.text) out.push(`- ${r.sign > 0 ? '▲' : '▼'} ${r.text}`);
@@ -1283,7 +1292,9 @@
     }
 
     out.push('---', '', '_Structured analytic techniques based on the US Government\'s "A Tradecraft Primer" (2009) and Beebe & Pherson, "Cases in Intelligence Analysis". Scores support the analyst\'s judgment; they do not replace it._');
-    return `${out.join('\n')}\n`;
+    // Table rows are escaped in cell(); every other line is escaped here.
+    const safe = out.join('\n').split('\n').map((l) => (l.startsWith('|') ? l : noHtml(l))).join('\n');
+    return `${safe}\n`;
   }
 
   return {

@@ -105,7 +105,7 @@ git clone https://github.com/c4c0nym/systematic-analyst-tool.git
 ```
 
 Open `index.html` in a browser and click **Load the worked example**. Your project is kept in the
-browser's local storage. **Save project** writes it to a `.cti.json` file you can share with a
+browser's local storage. **Save project** writes it to a `.sat.json` file you can share with a
 colleague or keep alongside the case.
 
 ### The worked example

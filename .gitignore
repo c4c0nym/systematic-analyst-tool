@@ -1,4 +1,6 @@
 node_modules/
+*.sat.json
 *.cti.json
+!examples/*.sat.json
 !examples/*.cti.json
 .DS_Store
