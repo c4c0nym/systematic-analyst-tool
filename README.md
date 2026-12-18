@@ -111,9 +111,14 @@ Clear **Selected** to remove a scenario from the comparison and report while kee
 The same chart appears in **Report** and when printing or saving a PDF. The Markdown export
 includes a 2 × 2 table per matrix, rating bars and scores.
 
-For slides, click **PNG** or **SVG** above the matrix in **Multiple scenarios** or **Report**.
-Each download contains just that matrix on a white background, including the selected cards,
-colors and short descriptions. The standard PNG is 3200 × 1800 pixels. Dense matrices grow
+For slides, choose a background next to **Download** in **Multiple scenarios** or **Report**,
+then click **PNG** or **SVG**. The default is **White background**. Choose **Transparent · dark slides**
+for light text and bright axes, or **Transparent · light slides** for dark text. Both transparent
+options let the slide show through the empty areas and tinted cards. This setting applies to
+all matrix downloads during the session and leaves the project and PDF unchanged.
+
+Each download contains just that matrix, including the selected cards, colors and short
+descriptions. The standard PNG is 3200 × 1800 pixels. Dense matrices grow
 taller to fit stacked cards. Choose SVG for scalable text and shapes. Both exports work offline.
 
 <p align="center">

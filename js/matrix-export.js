@@ -5,7 +5,8 @@
 
   const WIDTH = 1600;
   const FONT = 'Arial, sans-serif';
-  const INK = '#1d2a2e', MUTED = '#506267', AXIS = '#38829b';
+  const LIGHT_SLIDE = { ink: '#1d2a2e', muted: '#506267', axis: '#38829b', outline: '#cfdadc' };
+  const DARK_SLIDE = { ink: '#f5f9ff', muted: '#ceddeb', axis: '#78d6eb', outline: '#8096ac' };
 
   // Keep the text as individual SVG lines. Break even an unspaced name if needed.
   function wrap(value, width, measure) {
@@ -36,13 +37,16 @@
     return '#' + channel(1) + channel(3) + channel(5);
   }
 
-  function render(plot, S, h, ctx) {
+  function render(plot, S, h, ctx, background = 'white') {
     const { x, y, cells } = plot;
+    const dark = background === 'transparent-dark';
+    const transparent = dark || background === 'transparent-light';
+    const { ink, muted, axis, outline } = dark ? DARK_SLIDE : LIGHT_SLIDE;
     const pad = x ? 284 : 48;
     const gap = 64;
     const cardW = (WIDTH - 2 * pad - gap) / 2;
     const shapes = [];
-    function lines(text, size, weight, width, fill = INK, italic = false) {
+    function lines(text, size, weight, width, fill = ink, italic = false) {
       ctx.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + FONT;
       const measure = (str) => ctx.measureText(str).width;
       const rows = wrap(text, width, measure);
@@ -60,7 +64,7 @@
 
     function endpoint(driver, end, width) {
       const name = lines(driver.name || S.tr('Driver'), 22, 700, width);
-      const value = lines(driver[end] || S.tr(end === 'high' ? 'High' : 'Low'), 21, 400, width, MUTED, true);
+      const value = lines(driver[end] || S.tr(end === 'high' ? 'High' : 'Low'), 21, 400, width, muted, true);
       return {
         height: name.height + 5 + value.height,
         draw(cx, top) { name.draw(cx, top); value.draw(cx, top + name.height + 5); },
@@ -74,7 +78,7 @@
     const margin = y ? Math.max(north.height, south.height) + 52 : 48;
     const rows = cells.map((items) => items.map((s) => {
       const title = lines(s.title || s.axes || S.tr('Untitled scenario'), 29, 700, cardW - 58);
-      const description = lines(s.description, 21, 400, cardW - 64, MUTED);
+      const description = lines(s.description, 21, 400, cardW - 64, muted);
       const bodyH = title.height + (description.height ? 12 + description.height : 0);
       return { s, title, description, bodyH, minH: bodyH + 92 };
     }));
@@ -86,7 +90,8 @@
     const mid = margin + topH + gap / 2;
     const rect = (x, y, width, height, rx, fill, attrs = {}) =>
       shapes.push(h('rect', { x, y, width, height, rx, fill, ...attrs }));
-    rect(0, 0, WIDTH, height, 0, '#ffffff');
+    // The PNG canvas starts clear, so omitting the backdrop preserves alpha in both formats.
+    if (!transparent) rect(0, 0, WIDTH, height, 0, '#ffffff');
     if (x) {
       north.draw(WIDTH / 2, 22);
       south.draw(WIDTH / 2, height - 22 - south.height);
@@ -98,24 +103,27 @@
     const cx = WIDTH / 2;
     const right = WIDTH - pad;
     const bottom = height - margin;
-    shapes.push(h('path', { stroke: AXIS, 'stroke-width': 3, fill: 'none',
+    shapes.push(h('path', { stroke: axis, 'stroke-width': 3, fill: 'none',
       d: `M${pad + 8} ${mid} H${right - 8} M${cx} ${margin + 8} V${bottom - 8}` }),
-    h('path', { fill: AXIS, d: `M${pad} ${mid} l16 -8 v16 Z M${right} ${mid} l-16 -8 v16 Z ` +
+    h('path', { fill: axis, d: `M${pad} ${mid} l16 -8 v16 Z M${right} ${mid} l-16 -8 v16 Z ` +
       `M${cx} ${margin} l-8 16 h16 Z M${cx} ${bottom} l-8 -16 h16 Z` }));
 
     function card({ s, title, description, bodyH }, left, top, size, onRight) {
       const color = S.scenarioColor(s);
       const edge = left + (onRight ? cardW : 0);
       const dir = onRight ? -1 : 1;
-      rect(left, top, cardW, size, 22, tint(color, .05), { stroke: tint(color, .34), 'stroke-width': 2 });
+      rect(left, top, cardW, size, 22, transparent ? color : tint(color, .05), {
+        'fill-opacity': transparent ? (dark ? .14 : .07) : null,
+        stroke: dark ? tint(color, .6, outline) : tint(color, .34), 'stroke-width': 2,
+      });
       shapes.push(h('path', { fill: 'none', stroke: color, 'stroke-width': 6,
         d: `M${edge} ${top + size - 54} v32 q0 22 ${dir * 22} 22 h${dir * 76}` }),
       h('circle', { cx: left + 31, cy: top + 34, r: 7, fill: color }));
       lines(s.code, 19, 700, 110).draw(left + 65, top + 21);
       if (s.caseLabel) {
-        const label = lines(s.caseLabel, 18, 700, cardW - 162, tint(color, .26, INK));
+        const label = lines(s.caseLabel, 18, 700, cardW - 162, tint(color, dark ? .12 : .26, ink));
         const w = Math.ceil(ctx.measureText(s.caseLabel).width) + 36;
-        rect(left + cardW - 22 - w, top + 16, w, 36, 18, tint(color, .14));
+        rect(left + cardW - 22 - w, top + 16, w, 36, 18, dark ? tint(color, .25, '#192534') : tint(color, .14));
         label.draw(left + cardW - 22 - w / 2, top + 21);
       }
       const bodyTop = top + (size - bodyH) / 2 + 19;
@@ -128,8 +136,9 @@
       let top = i < 2 ? margin : mid + gap / 2;
       const rowH = i < 2 ? topH : bottomH;
       if (!cards.length) {
-        rect(left, top, cardW, rowH, 22, '#ffffff', { stroke: '#cfdadc', 'stroke-width': 2, 'stroke-dasharray': '7 6' });
-        lines(S.tr('No selection'), 20, 400, cardW - 50, MUTED).draw(left + cardW / 2, top + rowH / 2 - 13);
+        rect(left, top, cardW, rowH, 22, transparent ? 'none' : '#ffffff',
+          { stroke: outline, 'stroke-width': 2, 'stroke-dasharray': '7 6' });
+        lines(S.tr('No selection'), 20, 400, cardW - 50, muted).draw(left + cardW / 2, top + rowH / 2 - 13);
         return;
       }
       const extra = (rowH - stackHeight(cards)) / cards.length;
@@ -143,10 +152,10 @@
     return { svg, width: WIDTH, height };
   }
 
-  async function exportImage(plot, S, h, format) {
+  async function exportImage(plot, S, h, format, background) {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    const { svg, width, height } = render(plot, S, h, ctx);
+    const { svg, width, height } = render(plot, S, h, ctx, background);
     const source = new XMLSerializer().serializeToString(svg);
     if (format === 'svg') return new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
 

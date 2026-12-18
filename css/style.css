@@ -213,6 +213,11 @@ td textarea { min-width: 220px; }
 }
 .scenario-plot.standalone { grid-template-columns: 2% minmax(0,1fr) 40px minmax(0,1fr) 2%; max-width: 790px; margin-inline: auto; }
 .matrix-downloads.toolbar { margin: 0 0 0 auto; justify-content: flex-end; gap: .4rem; }
+.matrix-downloads select { font-size: .82rem; padding: .3rem .4rem; }
+.matrix-downloads [role="status"]:empty { display: none; }
+@container (max-width: 415px) {
+  .matrix-downloads .download-label { display: none; }
+}
 .matrix-downloads button { font-weight: 600; padding: .3rem .6rem; }
 .scenario-plot + .matrix-downloads { border-top: 1px solid var(--line); margin: 1rem 0 .85rem; padding-top: .85rem; }
 .axis-end { align-self: center; font-size: .85rem; line-height: 1.35; color: var(--muted); }

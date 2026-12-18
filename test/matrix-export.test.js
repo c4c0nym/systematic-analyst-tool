@@ -4,10 +4,10 @@ const S = require('../js/sat.js');
 const { render, wrap } = require('../js/matrix-export.js');
 
 // Lightweight equivalents of the DOM builder and browser font measurements.
-function drawing(plot, api = S) {
+function drawing(plot, api = S, background) {
   const h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat() });
   const ctx = { measureText: (s) => ({ width: Array.from(s).length * 11 }) };
-  const { svg, width, height } = render(plot, api, h, ctx);
+  const { svg, width, height } = render(plot, api, h, ctx, background);
   const text = svg.children.filter((node) => node.tag === 'text').map((node) => node.children[0]);
   return { svg, width, height, text };
 }
@@ -36,6 +36,33 @@ test('one vector drawing per selected matrix with labels, colors and no private 
   const other = drawing(plots[1], nl);
   assert.ok(other.text.includes('Separate'));
   assert.ok(!other.text.includes('Water'));
+});
+
+test('transparent exports omit the backdrop, preserve card accents and adapt the text to the slide', () => {
+  const plot = {
+    x: { name: 'Supply' }, y: { name: 'Demand' },
+    cells: [[{ code: 'S1', color: '#765432', title: 'Water', description: 'Short note' }], [], [], []],
+  };
+  const white = drawing(plot);
+  const hasBackdrop = (d) => d.svg.children.some(({ tag, attrs }) =>
+    tag === 'rect' && attrs.width === d.width && attrs.height === d.height && attrs.fill === '#ffffff');
+  assert.ok(hasBackdrop(white));
+  assert.deepEqual(white, drawing(plot, S, 'white'));
+  for (const mode of ['transparent-dark', 'transparent-light']) {
+    const image = drawing(plot, S, mode);
+    assert.ok(!hasBackdrop(image));
+    assert.deepEqual(image.text, white.text);
+    const nodes = image.svg.children;
+    const empty = nodes.filter(({ attrs }) => attrs['stroke-dasharray']);
+    assert.equal(empty.length, 3);
+    assert.ok(empty.every(({ attrs }) => attrs.fill === 'none'));
+    const card = nodes.find(({ tag, attrs }) => tag === 'rect' && attrs.fill === '#765432');
+    assert.ok(card.attrs['fill-opacity'] > 0 && card.attrs['fill-opacity'] < 1);
+    const ink = mode === 'transparent-dark' ? '#f5f9ff' : '#1d2a2e';
+    for (const label of ['S1', 'Supply', 'Water']) {
+      assert.equal(nodes.find((node) => node.children[0] === label).attrs.fill, ink);
+    }
+  }
 });
 
 test('long words and symbols wrap without discarding text or splitting surrogate pairs', () => {

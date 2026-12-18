@@ -11,7 +11,7 @@
   const LEGACY_STORE_KEY = 'cti-analyst:project';   // pre-rename key: still read so saved projects survive
   const MAX_IMPORT = 5 * 1024 * 1024;
 
-  const ui = { achRows: 'entry', achCols: 'entry', indSort: false, mhgAll: false };
+  const ui = { achRows: 'entry', achCols: 'entry', indSort: false, mhgAll: false, matrixBackground: 'white' };
   let state = loadStored();
 
   // -------------------------------------------------------------------------------------------
@@ -828,6 +828,14 @@
 
   function matrixDownloads(plot, index) {
     const status = h('span', { class: 'small muted', role: 'status' });
+    const changeBackground = (ev) => {
+      ui.matrixBackground = ev.target.value;
+      for (const select of document.querySelectorAll('.matrix-downloads select')) select.value = ui.matrixBackground;
+    };
+    const background = h('select', { value: ui.matrixBackground, 'aria-label': tr('Export background'), onchange: changeBackground },
+      h('option', { value: 'white' }, tr('White background')),
+      h('option', { value: 'transparent-dark' }, tr('Transparent · dark slides')),
+      h('option', { value: 'transparent-light' }, tr('Transparent · light slides')));
     const name = `${slug(state.meta.title)}-matrix-${index + 1}`;
     const buttons = ['png', 'svg'].map((format) => {
       const label = format.toUpperCase();
@@ -836,8 +844,9 @@
         buttons.forEach((b) => { b.disabled = true; });
         status.textContent = tr('Preparing image…');
         try {
-          const blob = await window.MatrixExport.exportImage(plot, S, h, format);
-          download(name + '.' + format, blob);
+          const mode = background.value;
+          const blob = await window.MatrixExport.exportImage(plot, S, h, format, mode);
+          download(name + (mode === 'white' ? '' : '-' + mode) + '.' + format, blob);
           status.textContent = '';
         } catch {
           status.textContent = tr('Could not export this matrix. Try the other format.');
@@ -846,7 +855,8 @@
         }
       } }, label);
     });
-    return h('span', { class: 'matrix-downloads toolbar' }, status, h('span', { class: 'small muted' }, tr('Download')), buttons);
+    return h('span', { class: 'matrix-downloads toolbar' }, status,
+      h('span', { class: 'download-label small muted' }, tr('Download')), background, buttons);
   }
 
   function scenarioChart(selected, jump) {
