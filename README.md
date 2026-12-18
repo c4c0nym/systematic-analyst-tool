@@ -89,10 +89,28 @@ links between circles show when you hover or select a node, or switch on *Links 
   <img src="docs/judgments.png" alt="Key judgments in ICD 203 estimative language" width="49%">
 </p>
 
-Light and dark themes follow your system setting; the button at the top right switches them, and the choice is remembered.
+Use **EN / NL** beside the light and dark theme button to switch the interface and generated report
+between English and Dutch. Your browser remembers the setting. Project text stays in the language
+you entered, and both languages work offline.
+
+## Compare selected scenarios
+
+In **Multiple scenarios**, choose **+ Best case**, **+ Worst case** or **+ Wildcard** to start a
+scenario without setting up drivers. You can also assign a case type to a matrix quadrant.
+Choosing a type selects that scenario. With **Automatic**, a plausibility of 1–2 and an impact
+of 4–5 flag a wildcard.
+
+Each driver pair gets a **2 × 2 overview** with its original axes and endpoints. Click a title
+to jump to the editor. For an added case, use **Matrix quadrant** to place it alongside a
+driver-based scenario. Standalone cases use a separate plausibility × impact matrix with
+ratings grouped into 1–2 and 3–5. They stay in a list until you set both ratings.
+Clear **Selected** to remove a scenario from the comparison and report while keeping it in your project.
+
+The same chart appears in **Report** and when printing or saving a PDF. The Markdown export
+includes a 2 × 2 table per matrix, rating bars and scores.
 
 <p align="center">
-  <img src="docs/scenarios.png" alt="Multiple Scenarios Generation: a 2x2 futures matrix built from two key drivers" width="100%">
+  <img src="docs/scenarios.png" alt="Selected scenarios in a 2 × 2 matrix with driver endpoints, case labels and scores" width="100%">
 </p>
 
 ## Quick start
@@ -175,6 +193,7 @@ and reasoning, not the probability.
 ```
 index.html        the page: no framework, no build step, no network requests
 js/sat.js         every technique as pure functions (ACH, validator, scenarios, report …)
+js/i18n.js        offline English and Dutch interface and report translations
 js/theme.js       applies the saved light/dark choice before the page paints
 js/app.js         the interface: plain DOM, user text is only ever inserted as text
 js/graph.js       the Graph view: force layout, drag, click, focus; built with DOM calls only

@@ -26,6 +26,10 @@
       <button type="button" id="btn-example">Load example</button>
       <button type="button" id="btn-import">Open…</button>
       <button type="button" id="btn-export" class="primary">Save project</button>
+      <select id="language" aria-label="Language">
+        <option value="en" lang="en" title="English">EN</option>
+        <option value="nl" lang="nl" title="Nederlands">NL</option>
+      </select>
       <button type="button" id="btn-theme" class="icon-btn"></button>
       <input type="file" id="file-input" accept="application/json,.json" hidden>
     </div>
@@ -34,6 +38,7 @@
     <nav id="nav" class="sidebar" aria-label="Techniques"></nav>
     <main id="main" tabindex="-1"></main>
   </div>
+  <script src="js/i18n.js"></script>
   <script src="js/sat.js"></script>
   <script src="js/example.js"></script>
   <script src="js/mdview.js"></script>

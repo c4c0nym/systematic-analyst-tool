@@ -76,7 +76,7 @@
   }
 
   /** Builds DOM nodes. h(tag, attrs, ...children) is the app's element helper. */
-  function toDom(md, h) {
+  function toDom(md, h, renderBlock) {
     const runs = (text) => inline(text).map((r) => {
       if (r.kind === 'b') return h('strong', {}, r.t);
       if (r.kind === 'i') return h('em', {}, r.t);
@@ -86,6 +86,8 @@
     });
     const out = [];
     for (const b of parse(md)) {
+      const custom = renderBlock && renderBlock(b);
+      if (custom) { out.push(custom); continue; }
       if (b.type === 'h') out.push(h(`h${Math.min(6, b.level)}`, {}, ...runs(b.text)));
       else if (b.type === 'hr') out.push(h('hr', {}));
       else if (b.type === 'p') out.push(h('p', {}, ...runs(b.text)));

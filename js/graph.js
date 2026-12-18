@@ -9,57 +9,10 @@
  * layout is fixed, not simulated, so it never shuffles; dragging a node pins it where you drop it. Everything is built from the project in memory with DOM calls and
  * text nodes (never HTML strings), so it fits the page's strict Content-Security-Policy.
  *
- * Loaded before app.js, which calls SATGraph.render(ctx) when the Graph section is opened.
+ * The app creates a localized renderer with SATGraph.create(S) when the language changes.
  */
-(function () {
+(function (root, factory) {
   'use strict';
-
-  const S = window.SAT;
-  const NS = 'http://www.w3.org/2000/svg';
-
-  // Which techniques hand their results to which (the arrows between the boxes).
-  const FLOW = [
-    ['starburst', 'evidence', 'questions say what to collect'],
-    ['timeline', 'evidence', 'dated events become evidence'],
-    ['evidence', 'ach', 'evidence is rated against hypotheses'],
-    ['assumptions', 'ach', 'assumptions shape the hypotheses'],
-    ['deception', 'ach', 'deception checks add a false-flag hypothesis'],
-    ['ach', 'judgments', 'the leading hypothesis becomes a judgment'],
-    ['drivers', 'scenarios', 'critical drivers become scenario axes'],
-    ['scenarios', 'indicators', 'scenarios need indicators'],
-    ['scenarios', 'judgments', 'futures become forward-looking judgments'],
-    ['challenge', 'judgments', 'contrarian views test the judgments'],
-    ['assumptions', 'uncertainties', 'unsupported assumptions'],
-    ['drivers', 'uncertainties', 'critical drivers'],
-    ['ach', 'uncertainties', 'critical evidence and missing evidence'],
-    ['starburst', 'uncertainties', 'questions with no evidence'],
-    ['timeline', 'uncertainties', 'gaps in the chronology'],
-    ['challenge', 'uncertainties', 'self-critique concerns'],
-    ['judgments', 'report', 'judgments lead the report'],
-    ['uncertainties', 'report', 'uncertainties and requirements'],
-    ['judgments', 'decision', 'judgments feed the decision'],
-  ];
-
-  // Links between circles stay out of sight until you hover or select a node, or switch them on.
-  const ITEM_LINKS = new Set(['for', 'against', 'uses', 'signal']);
-
-  const KINDS = {
-    h: { name: 'Hypothesis', sec: 'ach', layer: 'diag' },
-    e: { name: 'Evidence', sec: 'evidence', layer: 'diag' },
-    a: { name: 'Assumption', sec: 'assumptions', layer: 'diag' },
-    d: { name: 'Driver', sec: 'drivers', layer: 'future' },
-    s: { name: 'Scenario', sec: 'scenarios', layer: 'future' },
-    i: { name: 'Indicator', sec: 'indicators', layer: 'future' },
-    j: { name: 'Judgment', sec: 'judgments', layer: 'out' },
-  };
-
-  const LAYERS = [
-    ['flow', 'Technique flow'],
-    ['links', 'Links between items'],
-    ['diag', 'Hypotheses, evidence, assumptions'],
-    ['future', 'Drivers, scenarios, indicators'],
-    ['out', 'Judgments'],
-  ];
 
   // Kept between renders, so the app re-rendering never reshuffles what the user arranged.
   const POS = new Map();
@@ -68,8 +21,58 @@
     layers: { flow: true, links: false, diag: true, future: true, out: true },
   };
 
+  root.SATGraph = { create: (S) => factory(S, POS, ui) };
+})(window, function (S, POS, ui) {
+  'use strict';
+  const tr = S.tr;
+  const NS = 'http://www.w3.org/2000/svg';
+
+  // Which techniques hand their results to which (the arrows between the boxes).
+  const FLOW = [
+    ['starburst', 'evidence', tr('questions say what to collect')],
+    ['timeline', 'evidence', tr('dated events become evidence')],
+    ['evidence', 'ach', tr('evidence is rated against hypotheses')],
+    ['assumptions', 'ach', tr('assumptions shape the hypotheses')],
+    ['deception', 'ach', tr('deception checks add a false-flag hypothesis')],
+    ['ach', 'judgments', tr('the leading hypothesis becomes a judgment')],
+    ['drivers', 'scenarios', tr('critical drivers become scenario axes')],
+    ['scenarios', 'indicators', tr('scenarios need indicators')],
+    ['scenarios', 'judgments', tr('futures become forward-looking judgments')],
+    ['challenge', 'judgments', tr('contrarian views test the judgments')],
+    ['assumptions', 'uncertainties', tr('unsupported assumptions')],
+    ['drivers', 'uncertainties', tr('critical drivers')],
+    ['ach', 'uncertainties', tr('critical evidence and missing evidence')],
+    ['starburst', 'uncertainties', tr('questions with no evidence')],
+    ['timeline', 'uncertainties', tr('gaps in the chronology')],
+    ['challenge', 'uncertainties', tr('self-critique concerns')],
+    ['judgments', 'report', tr('judgments lead the report')],
+    ['uncertainties', 'report', tr('uncertainties and requirements')],
+    ['judgments', 'decision', tr('judgments feed the decision')],
+  ];
+
+  // Links between circles stay out of sight until you hover or select a node, or switch them on.
+  const ITEM_LINKS = new Set(['for', 'against', 'uses', 'signal']);
+
+  const KINDS = {
+    h: { name: tr('Hypothesis'), sec: 'ach', layer: 'diag' },
+    e: { name: tr('Evidence'), sec: 'evidence', layer: 'diag' },
+    a: { name: tr('Assumption'), sec: 'assumptions', layer: 'diag' },
+    d: { name: tr('Driver'), sec: 'drivers', layer: 'future' },
+    s: { name: 'Scenario', sec: 'scenarios', layer: 'future' },
+    i: { name: 'Indicator', sec: 'indicators', layer: 'future' },
+    j: { name: tr('Judgment'), sec: 'judgments', layer: 'out' },
+  };
+
+  const LAYERS = [
+    ['flow', tr('Technique flow')],
+    ['links', tr('Links between items')],
+    ['diag', tr('Hypotheses, evidence, assumptions')],
+    ['future', tr('Drivers, scenarios, indicators')],
+    ['out', tr('Judgments')],
+  ];
+
   const trunc = (t, n) => S.truncate(String(t || ''), n);
-  const groupKey = (g) => String(g || '').toLowerCase().replace(/[^a-z]+/g, '');
+  const groupKey = (g) => String(tr.source(g) || '').toLowerCase().replace(/[^a-z]+/g, '');
 
   // ---------------------------------------------------------------------------------------------
   // Model: nodes and edges from the project
@@ -92,28 +95,28 @@
     const critical = new Set((ach ? ach.critical : []).map((c) => c.evidenceId));
 
     st.hypotheses.forEach((hp, i) => {
-      add({ id: `h:${hp.id}`, kind: 'h', code: `H${i + 1}`, title: hp.text || `Hypothesis ${i + 1}`, src: hp,
+      add({ id: `h:${hp.id}`, kind: 'h', code: `H${i + 1}`, title: hp.text || tr`Hypothesis ${i + 1}`, src: hp,
         score: rankOf.get(hp.id) || null, lead: Boolean(ach && ach.leaders.includes(hp.id)) });
     });
     st.evidence.forEach((e, i) => {
-      add({ id: `e:${e.id}`, kind: 'e', code: `E${i + 1}`, title: e.text || `Evidence ${i + 1}`, src: e,
+      add({ id: `e:${e.id}`, kind: 'e', code: `E${i + 1}`, title: e.text || tr`Evidence ${i + 1}`, src: e,
         critical: critical.has(e.id), diag: ach ? ach.diagnosticity[e.id] : null });
     });
     st.assumptions.forEach((a, i) => {
-      add({ id: `a:${a.id}`, kind: 'a', code: `A${i + 1}`, title: a.text || `Assumption ${i + 1}`, src: a, weak: a.rating === 'unsupported' });
+      add({ id: `a:${a.id}`, kind: 'a', code: `A${i + 1}`, title: a.text || tr`Assumption ${i + 1}`, src: a, weak: a.rating === 'unsupported' });
     });
     st.drivers.forEach((d, i) => {
-      add({ id: `d:${d.id}`, kind: 'd', code: `D${i + 1}`, title: d.name || `Driver ${i + 1}`, src: d, cls: S.classifyDriver(d) });
+      add({ id: `d:${d.id}`, kind: 'd', code: `D${i + 1}`, title: d.name || tr`Driver ${i + 1}`, src: d, cls: S.classifyDriver(d) });
     });
     const scenarios = S.scenarioList(st.scenarios, st.drivers, st.scenarioDrivers);
-    scenarios.forEach((sc, i) => {
-      add({ id: `s:${sc.key}`, kind: 's', code: `S${i + 1}`, title: sc.title || sc.axes, src: sc, wild: sc.wildcard });
+    scenarios.forEach((sc) => {
+      add({ id: `s:${sc.key}`, kind: 's', code: sc.code, title: sc.name, src: sc, wild: sc.wildcard });
     });
     st.indicators.forEach((ind, i) => {
       add({ id: `i:${ind.id}`, kind: 'i', code: `I${i + 1}`, title: ind.text || `Indicator ${i + 1}`, src: ind, seen: ind.status === 'observed' });
     });
     st.judgments.forEach((j, i) => {
-      add({ id: `j:${j.id}`, kind: 'j', code: `J${i + 1}`, title: j.text || `Judgment ${i + 1}`, src: j });
+      add({ id: `j:${j.id}`, kind: 'j', code: `J${i + 1}`, title: j.text || tr`Judgment ${i + 1}`, src: j });
     });
 
     for (const n of nodes) if (n.kind !== 't') link(n.id, `t:${KINDS[n.kind].sec}`, 'in');
@@ -127,13 +130,14 @@
       }
     }
     for (const sc of scenarios) {
-      const [x, y] = sc.key.split('|');
-      link(`s:${sc.key}`, `d:${x}`, 'uses', 'axis of this scenario');
-      link(`s:${sc.key}`, `d:${y}`, 'uses', 'axis of this scenario');
+      if (!sc.quadrant) continue;
+      const [x, y] = sc.quadrant.split('|');
+      link(`s:${sc.key}`, `d:${x}`, 'uses', tr('axis of this scenario'));
+      link(`s:${sc.key}`, `d:${y}`, 'uses', tr('axis of this scenario'));
     }
     for (const ind of st.indicators) {
       if (!ind.home) continue;
-      link(`i:${ind.id}`, st.indicatorFrame === 'hypotheses' ? `h:${ind.home}` : `s:${ind.home}`, 'signal', 'points to');
+      link(`i:${ind.id}`, st.indicatorFrame === 'hypotheses' ? `h:${ind.home}` : `s:${ind.home}`, 'signal', tr('points to'));
     }
 
     const adj = new Map(nodes.map((n) => [n.id, new Map()]));
@@ -256,7 +260,7 @@
     const edgeEls = new Map(); // edge -> <line>
 
     const svg = h('svg', { class: 'sg-svg', role: 'group', tabindex: '-1',
-      'aria-label': 'Graph of the analysis. Tab moves between nodes, Enter selects one, drag moves it.' });
+      'aria-label': tr('Graph of the analysis. Tab moves between nodes, Enter selects one, drag moves it.') });
     const defs = document.createElementNS(NS, 'defs');
     const marker = document.createElementNS(NS, 'marker');
     marker.setAttribute('id', 'sg-arrow'); marker.setAttribute('viewBox', '0 0 10 10'); marker.setAttribute('refX', '9'); marker.setAttribute('refY', '5');
@@ -272,18 +276,18 @@
 
     // ---- toolbar and panels -------------------------------------------------------------------
     const stats = h('div', { class: 'sg-stats' });
-    const side = h('aside', { class: 'sg-side card', 'aria-live': 'polite', 'aria-label': 'Details of the selected node' });
+    const side = h('aside', { class: 'sg-side card', 'aria-live': 'polite', 'aria-label': tr('Details of the selected node') });
     const hits = h('span', { class: 'sg-hits muted small', 'aria-live': 'polite' });
-    const search = h('input', { type: 'search', placeholder: 'Find a technique or item   ( / )', 'aria-label': 'Find in the graph', autocomplete: 'off', spellcheck: 'false', value: ui.q });
-    const btnAll = h('button', { type: 'button', onclick: () => setMode('all') }, 'Whole graph');
+    const search = h('input', { type: 'search', placeholder: tr('Find a technique or item   ( / )'), 'aria-label': tr('Find in the graph'), autocomplete: 'off', spellcheck: 'false', value: ui.q });
+    const btnAll = h('button', { type: 'button', onclick: () => setMode('all') }, tr('Whole graph'));
     const btnFocus = h('button', { type: 'button', onclick: () => setMode('focus') }, 'Focus');
-    const depthSel = h('select', { 'aria-label': 'Focus depth', onchange: (ev) => {
+    const depthSel = h('select', { 'aria-label': tr('Focus depth'), onchange: (ev) => {
         ui.depth = Number(ev.target.value);
-        if (ui.mode !== 'focus') { if (ui.sel) { setMode('focus'); } else { renderSide('Select a node first, then choose a depth to see its neighbourhood.'); } return; }
+        if (ui.mode !== 'focus') { if (ui.sel) { setMode('focus'); } else { renderSide(tr('Select a node first, then choose a depth to see its neighbourhood.')); } return; }
         relayout(0.7, true);
       } },
       [1, 2, 3].map((d) => h('option', { value: d, selected: d === ui.depth ? 'selected' : null }, d)));
-    const btnBack = h('button', { type: 'button', title: 'Back to the previous node', onclick: back }, '← Back');
+    const btnBack = h('button', { type: 'button', title: tr('Back to the previous node'), onclick: back }, tr('← Back'));
     const stage = h('div', { class: 'sg-stage' }, svg, stats);
     const layerBtns = LAYERS.map(([key, label]) => h('button', {
       type: 'button', class: 'sg-chip', 'aria-pressed': String(ui.layers[key]),
@@ -293,14 +297,14 @@
     const root = h('div', { class: 'sg' },
       h('div', { class: 'sg-bar' },
         search, hits,
-        h('div', { class: 'sg-seg', role: 'group', 'aria-label': 'What to show' }, btnAll, btnFocus),
-        h('label', { class: 'sg-depth muted small' }, 'Depth ', depthSel),
+        h('div', { class: 'sg-seg', role: 'group', 'aria-label': tr('What to show') }, btnAll, btnFocus),
+        h('label', { class: 'sg-depth muted small' }, tr('Depth '), depthSel),
         h('div', { class: 'sg-zoom' }, btnBack,
-          h('button', { type: 'button', onclick: () => { fit(); paint(); } }, 'Fit'),
-          h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => zoomBy(1.3) }, '+'),
-          h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => zoomBy(1 / 1.3) }, '−'),
-          h('button', { type: 'button', title: 'Unpin every node and lay the graph out again', onclick: resetLayout }, 'Reset layout'))),
-      h('div', { class: 'sg-bar sg-layers', role: 'group', 'aria-label': 'Layers' }, layerBtns),
+          h('button', { type: 'button', onclick: () => { fit(); paint(); } }, tr('Fit')),
+          h('button', { type: 'button', 'aria-label': tr('Zoom in'), onclick: () => zoomBy(1.3) }, '+'),
+          h('button', { type: 'button', 'aria-label': tr('Zoom out'), onclick: () => zoomBy(1 / 1.3) }, '−'),
+          h('button', { type: 'button', title: tr('Unpin every node and lay the graph out again'), onclick: resetLayout }, tr('Reset layout')))),
+      h('div', { class: 'sg-bar sg-layers', role: 'group', 'aria-label': tr('Layers') }, layerBtns),
       h('div', { class: 'sg-body' }, stage, side),
       legend());
 
@@ -385,7 +389,7 @@
           h('rect', { class: 'sg-lane-top', x: l.x, y: l.y, width: l.w, height: 6, rx: 3 }),
           h('text', { class: 'sg-lane-no', x: l.x + 16, y: l.y + 44 }, String(l.no)),
           h('text', { class: 'sg-lane-name', x: l.x + 44, y: l.y + 40 }, l.group),
-          h('text', { class: 'sg-lane-sub', x: l.x + 44, y: l.y + 58 }, `${l.techs} technique${l.techs === 1 ? '' : 's'}`)));
+          h('text', { class: 'sg-lane-sub', x: l.x + 44, y: l.y + 58 }, tr`${l.techs} technique${l.techs === 1 ? '' : 's'}`)));
       }
       for (const c of lay.cards) {
         const t = model.byId.get(c.id);
@@ -420,7 +424,7 @@
         ln.setAttribute('d', edgePath(model.byId.get(e.a), model.byId.get(e.b)));
       }
       applyClasses();
-      stats.textContent = `${vis.filter((n) => n.kind === 't').length} techniques · ${vis.filter((n) => n.kind !== 't').length} items · ${[...edgeEls.keys()].filter((e) => e.vis && e.kind !== 'in' && e.kind !== 'flow').length} links`;
+      stats.textContent = tr`${vis.filter((n) => n.kind === 't').length} techniques · ${vis.filter((n) => n.kind !== 't').length} items · ${[...edgeEls.keys()].filter((e) => e.vis && e.kind !== 'in' && e.kind !== 'flow').length} links`;
     }
 
     function applyClasses() {
@@ -513,7 +517,7 @@
     }
     function back() { if (ui.histPos > 0) { ui.histPos -= 1; select(ui.hist[ui.histPos], { center: true, nohist: true }); } }
     function setMode(m) {
-      if (m === 'focus' && !ui.sel) { renderSide('Select a node first, then choose Focus to see only its neighbourhood.'); return; }
+      if (m === 'focus' && !ui.sel) { renderSide(tr('Select a node first, then choose Focus to see only its neighbourhood.')); return; }
       ui.mode = m;
       if (m === 'all') stage.style.height = '';
       relayout(0.8, true);
@@ -539,39 +543,39 @@
       const st = ctx.state();
       if (n.kind === 'h') {
         return [
-          row('Rank', n.score ? `${n.score.rank} of ${st.hypotheses.length} (weighted inconsistency ${n.score.inconsistency})` : 'Not rated yet'),
-          row('Rated evidence', n.score ? `${n.score.rated} (${n.score.consistent} consistent, ${n.score.inconsistent} inconsistent)` : ''),
-          row('Leading', n.lead ? 'Yes, the least inconsistent hypothesis' : ''),
-          row('Deception', s.deception ? 'This is the deception or false-flag hypothesis' : ''),
-          row('Expected but not seen', s.missing),
+          row(tr('Rank'), n.score ? tr`${n.score.rank} of ${st.hypotheses.length} (weighted inconsistency ${n.score.inconsistency})` : tr('Not rated yet')),
+          row(tr('Rated evidence'), n.score ? `${n.score.rated} (${n.score.consistent} consistent, ${n.score.inconsistent} inconsistent)` : ''),
+          row(tr('Leading'), n.lead ? tr('Yes, the least inconsistent hypothesis') : ''),
+          row(tr('Deception'), s.deception ? tr('This is the deception or false-flag hypothesis') : ''),
+          row(tr('Expected but not seen'), s.missing),
         ];
       }
       if (n.kind === 'e') {
         return [
-          row('Source', s.source), row('Type', s.type), row('Date', s.date),
-          row('Source reliability', s.reliability ? `${s.reliability}${s.infoCredibility || ''} (${(S.RELIABILITY[s.reliability] || '')})` : ''),
-          row('Diagnostic value', n.diag ? n.diag.label : ''),
-          row('Sensitivity', n.critical ? 'Critical: the ranking changes if this item is removed' : ''),
+          row(tr('Source'), s.source), row('Type', s.type), row(tr('Date'), s.date),
+          row(tr('Source reliability'), s.reliability ? `${s.reliability}${s.infoCredibility || ''} (${(S.RELIABILITY[s.reliability] || '')})` : ''),
+          row(tr('Diagnostic value'), n.diag ? n.diag.label : ''),
+          row(tr('Sensitivity'), n.critical ? tr('Critical: the ranking changes if this item is removed') : ''),
         ];
       }
       if (n.kind === 'a') {
-        return [row('Rating', S.ASSUMPTION_RATINGS[s.rating] || 'Not rated'), row('Impact if wrong', S.LEVELS[s.impact]), row('Commentary', s.commentary), row('What would change it', s.whatWouldChange)];
+        return [row(tr('Rating'), S.ASSUMPTION_RATINGS[s.rating] || tr('Not rated')), row(tr('Impact if wrong'), S.LEVELS[s.impact]), row(tr('Commentary'), s.commentary), row(tr('What would change it'), s.whatWouldChange)];
       }
       if (n.kind === 'd') {
         const cls = S.DRIVER_CLASSES[n.cls];
-        return [row('Class', cls ? cls.label : ''), row('Category', S.DRIVER_CATEGORIES[s.category]), row('Range', `${s.low || 'low'} ↔ ${s.high || 'high'}`),
-          row('Impact / uncertainty', `${s.impact || '?'} / ${s.uncertainty || '?'}`), row('Notes', s.notes)];
+        return [row(tr('Class'), cls ? cls.label : ''), row(tr('Category'), S.DRIVER_CATEGORIES[s.category]), row(tr('Range'), `${s.low || tr('low')} ↔ ${s.high || tr('high')}`),
+          row(tr('Impact / uncertainty'), `${s.impact || '?'} / ${s.uncertainty || '?'}`), row(tr('Notes'), s.notes)];
       }
       if (n.kind === 's') {
-        return [row('Axes', s.axes), row('Plausibility / impact', `${s.plausibility || '?'} / ${s.impact || '?'}`), row('Wildcard', n.wild ? 'Low plausibility, high impact: do not ignore' : ''), row('Story', trunc(s.story, 260))];
+        return [row(tr('Case type'), s.caseLabel), row(tr('Axes'), s.axes), row(tr('Plausibility / impact'), `${s.plausibility || '?'} / ${s.impact || '?'}`), row(tr('Story'), trunc(s.story, 260))];
       }
       if (n.kind === 'i') {
         const home = st.indicatorFrame === 'hypotheses' ? model.byId.get(`h:${s.home}`) : model.byId.get(`s:${s.home}`);
-        return [row('Status', S.INDICATOR_STATUS[s.status] || ''), row('Points to', home ? `${home.code} ${trunc(home.title, 60)}` : '')];
+        return [row('Status', S.INDICATOR_STATUS[s.status] || ''), row(tr('Points to'), home ? `${home.code} ${trunc(home.title, 60)}` : '')];
       }
       if (n.kind === 'j') {
         const band = S.ICD203.find((b) => b.key === s.likelihood);
-        return [row('Likelihood', band ? `${band.term} (${band.range})` : 'Not set'), row('Confidence', S.CONFIDENCE[s.confidence] || 'Not set'), row('Basis', s.basis)];
+        return [row(tr('Likelihood'), band ? `${band.term} (${band.range})` : tr('Not set')), row(tr('Confidence'), S.CONFIDENCE[s.confidence] || tr('Not set')), row(tr('Basis'), s.basis)];
       }
       return [];
     }
@@ -583,36 +587,36 @@
       side.replaceChildren();
       if (note) side.append(h('p', { class: 'muted small' }, note));
       if (!n) {
-        put(h('h3', {}, 'How to read this'),
-          h('p', { class: 'small' }, 'The panels are the five phases of an analysis, plus the output, numbered in reading order. Each card is a technique, and the circles in it are what you entered there. Arrows show which technique feeds the next. Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed).'),
-          h('p', { class: 'small' }, 'Drag any node to move it, and it stays where you drop it (Reset layout puts everything back). Click one to see where it leads. Double-click a node, or use the button, to open it in its technique. Scroll to zoom, drag the background to pan.'));
+        put(h('h3', {}, tr('How to read this')),
+          h('p', { class: 'small' }, tr('The panels are the five phases of an analysis, plus the output, numbered in reading order. Each card is a technique, and the circles in it are what you entered there. Arrows show which technique feeds the next. Evidence is joined to the hypotheses it supports (solid) or contradicts (dashed).')),
+          h('p', { class: 'small' }, tr('Drag any node to move it, and it stays where you drop it (Reset layout puts everything back). Click one to see where it leads. Double-click a node, or use the button, to open it in its technique. Scroll to zoom, drag the background to pan.')));
         if (model.empty) {
-          put(h('div', { class: 'sg-sec' }, h('p', { class: 'small' }, 'Your project is still empty, so only the techniques show. Load the worked example to see them filled in.'),
-            h('button', { type: 'button', class: 'primary', onclick: ctx.loadExample }, 'Load the worked example')));
+          put(h('div', { class: 'sg-sec' }, h('p', { class: 'small' }, tr('Your project is still empty, so only the techniques show. Load the worked example to see them filled in.')),
+            h('button', { type: 'button', class: 'primary', onclick: ctx.loadExample }, tr('Load the worked example'))));
         } else {
-          put(section('Start from', model.nodes.filter((x) => x.kind === 't' && x.count).slice(0, 8).map((x) => chip(x))));
+          put(section(tr('Start from'), model.nodes.filter((x) => x.kind === 't' && x.count).slice(0, 8).map((x) => chip(x))));
         }
         return;
       }
-      const kindName = n.kind === 't' ? `Technique · ${n.group}` : KINDS[n.kind].name;
+      const kindName = n.kind === 't' ? tr`Technique · ${n.group}` : KINDS[n.kind].name;
       put(h('div', { class: 'sg-kick' }, kindName), h('h3', { class: 'sg-h' }, n.kind === 't' ? n.label : `${n.code}  ${n.title}`));
       if (n.kind === 't') {
-        put(row('Items', n.count ? String(n.count) : 'None yet'));
-        put(section('Feeds', nbrs(n, (x) => x.edge.kind === 'flow' && x.edge.a === n.id).map((x) => chip(x.n, x.edge.why))));
-        put(section('Fed by', nbrs(n, (x) => x.edge.kind === 'flow' && x.edge.b === n.id).map((x) => chip(x.n, x.edge.why))));
-        put(section('Items in it', nbrs(n, (x) => x.edge.kind === 'in').map((x) => chip(x.n))));
+        put(row('Items', n.count ? String(n.count) : tr('None yet')));
+        put(section(tr('Feeds'), nbrs(n, (x) => x.edge.kind === 'flow' && x.edge.a === n.id).map((x) => chip(x.n, x.edge.why))));
+        put(section(tr('Fed by'), nbrs(n, (x) => x.edge.kind === 'flow' && x.edge.b === n.id).map((x) => chip(x.n, x.edge.why))));
+        put(section(tr('Items in it'), nbrs(n, (x) => x.edge.kind === 'in').map((x) => chip(x.n))));
       } else {
         put(details(n));
-        put(section('Supported by', nbrs(n, (x) => x.edge.kind === 'for').map((x) => chip(x.n, x.edge.why.toLowerCase()))));
-        put(section('Contradicted by', nbrs(n, (x) => x.edge.kind === 'against').map((x) => chip(x.n, x.edge.why.toLowerCase()))));
-        put(section('Connected', nbrs(n, (x) => ['uses', 'signal'].includes(x.edge.kind)).map((x) => chip(x.n, x.edge.why))));
-        put(section('Lives in', nbrs(n, (x) => x.edge.kind === 'in').map((x) => chip(x.n))));
+        put(section(tr('Supported by'), nbrs(n, (x) => x.edge.kind === 'for').map((x) => chip(x.n, x.edge.why.toLowerCase()))));
+        put(section(tr('Contradicted by'), nbrs(n, (x) => x.edge.kind === 'against').map((x) => chip(x.n, x.edge.why.toLowerCase()))));
+        put(section(tr('Connected'), nbrs(n, (x) => ['uses', 'signal'].includes(x.edge.kind)).map((x) => chip(x.n, x.edge.why))));
+        put(section(tr('Lives in'), nbrs(n, (x) => x.edge.kind === 'in').map((x) => chip(x.n))));
       }
       const target = n.kind === 't' ? n.label : byTitle(KINDS[n.kind].sec);
       put(h('div', { class: 'sg-actions' },
         h('button', { type: 'button', class: 'primary', onclick: () => open(n) }, `Open ${target}`),
-        h('button', { type: 'button', onclick: () => setMode(ui.mode === 'focus' ? 'all' : 'focus') }, ui.mode === 'focus' ? 'Show everything' : 'Focus here'),
-        n.fixed ? h('button', { type: 'button', onclick: () => { n.fixed = false; persist(); relayout(0, false); } }, 'Unpin') : null));
+        h('button', { type: 'button', onclick: () => setMode(ui.mode === 'focus' ? 'all' : 'focus') }, ui.mode === 'focus' ? tr('Show everything') : tr('Focus here')),
+        n.fixed ? h('button', { type: 'button', onclick: () => { n.fixed = false; persist(); relayout(0, false); } }, tr('Unpin')) : null));
     }
     function byTitle(secId) { const t = model.byId.get(`t:${secId}`); return t ? t.label : secId; }
 
@@ -684,7 +688,7 @@
       ui.q = search.value;
       applyClasses();
       const n = vis.filter((x) => x.hit).length;
-      hits.textContent = ui.q.trim() ? `${n} match${n === 1 ? '' : 'es'}` : '';
+      hits.textContent = ui.q.trim() ? tr`${n} match${n === 1 ? '' : 'es'}` : '';
     });
     search.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { const first = vis.find((x) => x.hit); if (first) select(first.id, { center: true }); }
@@ -694,10 +698,10 @@
     function legend() {
       const item = (cls, label) => h('span', { class: 'sg-lg' }, h('i', { class: cls }), label);
       return h('div', { class: 'sg-legend small muted' },
-        h('span', { class: 'sg-lg' }, h('i', { class: 'lg-box' }), 'Technique'),
+        h('span', { class: 'sg-lg' }, h('i', { class: 'lg-box' }), tr('Technique')),
         Object.entries(KINDS).map(([k, v]) => item(`lg-dot k-${k}`, `${k.toUpperCase()} ${v.name}`)),
-        item('lg-ring', 'Leading hypothesis, critical evidence, unsupported assumption, critical driver or wildcard'),
-        item('lg-for', 'Supports'), item('lg-against', 'Contradicts'));
+        item('lg-ring', tr('Leading hypothesis, critical evidence, unsupported assumption, critical driver or wildcard')),
+        item('lg-for', tr('Supports')), item('lg-against', tr('Contradicts')));
     }
 
     // ---- start --------------------------------------------------------------------------------
@@ -709,5 +713,5 @@
     return root;
   }
 
-  window.SATGraph = { render };
-}());
+  return { render };
+});
