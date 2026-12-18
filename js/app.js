@@ -167,8 +167,8 @@
     return (text || 'analysis').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'analysis';
   }
 
-  function download(name, text, type) {
-    const url = URL.createObjectURL(new Blob([text], { type }));
+  function download(name, content, type) {
+    const url = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
     const a = h('a', { href: url, download: name });
     document.body.append(a);
     a.click();
@@ -826,6 +826,29 @@
       : h('button', { type: 'button', class: 'small', title: tr('Quadrant Hypothesis Generation: test this end state in the ACH matrix'), onclick: () => addHypothesis(text) }, tr('→ ACH hypothesis')));
   }
 
+  function matrixDownloads(plot, index) {
+    const status = h('span', { class: 'small muted', role: 'status' });
+    const name = `${slug(state.meta.title)}-matrix-${index + 1}`;
+    const buttons = ['png', 'svg'].map((format) => {
+      const label = format.toUpperCase();
+      const title = tr`Download matrix ${index + 1} as ${label}`;
+      return h('button', { type: 'button', class: 'small', title, 'aria-label': title, onclick: async () => {
+        buttons.forEach((b) => { b.disabled = true; });
+        status.textContent = tr('Preparing image…');
+        try {
+          const blob = await window.MatrixExport.exportImage(plot, S, h, format);
+          download(name + '.' + format, blob);
+          status.textContent = '';
+        } catch {
+          status.textContent = tr('Could not export this matrix. Try the other format.');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      } }, label);
+    });
+    return h('span', { class: 'matrix-downloads toolbar' }, status, h('span', { class: 'small muted' }, tr('Download')), buttons);
+  }
+
   function scenarioChart(selected, jump) {
     const plots = S.scenarioPlots(state, selected);
     const card = (s) => {
@@ -849,8 +872,9 @@
       cells.map((items, i) => h('div', { class: 'plot-quadrant q' + i + (items.length ? '' : ' vacant') },
         items.length ? items.map(card) : h('span', { class: 'small muted' }, tr('No selection')))));
     return h('figure', { class: 'scenario-chart' },
-      h('figcaption', {}, h('strong', {}, tr('Selected scenarios')), h('span', { class: 'badge teal' }, selected.length)),
-      plots.map(matrix));
+      h('figcaption', {}, h('strong', {}, tr('Selected scenarios')), h('span', { class: 'badge teal' }, selected.length),
+        matrixDownloads(plots[0], 0)),
+      plots.map((plot, i) => [i ? matrixDownloads(plot, i) : null, matrix(plot)]));
   }
 
   function renderScenarios() {

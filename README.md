@@ -111,6 +111,11 @@ Clear **Selected** to remove a scenario from the comparison and report while kee
 The same chart appears in **Report** and when printing or saving a PDF. The Markdown export
 includes a 2 × 2 table per matrix, rating bars and scores.
 
+For slides, click **PNG** or **SVG** above the matrix in **Multiple scenarios** or **Report**.
+Each download contains just that matrix on a white background, including the selected cards,
+colors and short descriptions. The standard PNG is 3200 × 1800 pixels. Dense matrices grow
+taller to fit stacked cards. Choose SVG for scalable text and shapes. Both exports work offline.
+
 <p align="center">
   <img src="docs/scenarios.png" alt="Selected scenarios in a 2 × 2 matrix with driver endpoints, case labels and short descriptions" width="100%">
 </p>
@@ -199,6 +204,7 @@ js/i18n.js        offline English and Dutch interface and report translations
 js/theme.js       applies the saved light/dark choice before the page paints
 js/app.js         the interface: plain DOM, user text is only ever inserted as text
 js/graph.js       the Graph view: force layout, drag, click, focus; built with DOM calls only
+js/matrix-export.js   standalone SVG and high-resolution PNG scenario matrices
 js/example.js     the worked example
 test/             node:test unit tests for sat.js
 ```
