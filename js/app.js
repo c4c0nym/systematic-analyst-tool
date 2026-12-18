@@ -49,6 +49,7 @@
       type: opts.multi ? null : opts.type || 'text',
       value: obj[key] ?? '',
       placeholder: opts.placeholder,
+      maxlength: opts.maxlength,
       rows: opts.multi ? opts.rows || 2 : null,
       'aria-label': opts.label || opts.placeholder,
       class: opts.cls,
@@ -826,33 +827,30 @@
   }
 
   function scenarioChart(selected, jump) {
-    const { plots, unrated } = S.scenarioPlots(state, selected);
+    const plots = S.scenarioPlots(state, selected);
     const card = (s) => {
-      const title = h('strong', {}, s.name);
-      return h('div', { class: 'scenario-point' },
-        h('div', { class: 'point-heading' }, h('b', { class: 'case-tag ' + s.caseType }, s.code),
-          s.caseLabel && s.name !== s.caseLabel ? h('span', { class: 'case-type ' + s.caseType }, s.caseLabel) : null),
-        jump ? h('button', { type: 'button', class: 'scenario-jump', onclick: () => jump(s.key) }, title) : title,
-        h('div', { class: 'point-score small muted' },
-          h('span', {}, tr('Plausibility'), ' ', s.plausibility || '—', '/5'),
-          h('span', {}, 'Impact ', s.impact || '—', '/5'),
-          h('b', { title: tr('Attention') }, s.attention || '—', '/25')));
+      const title = h('strong', {}, s.title || s.axes || tr('Untitled scenario'));
+      const point = h('div', { class: 'scenario-point' },
+        h('div', { class: 'point-heading' }, h('b', { class: 'case-tag' }, s.code),
+          s.caseLabel ? h('span', { class: 'case-type ' + s.caseType }, s.caseLabel) : null),
+        h('div', { class: 'point-body' },
+          jump ? h('button', { type: 'button', class: 'scenario-jump', onclick: () => jump(s.key) }, title) : title,
+          s.description ? h('div', { class: 'point-description' }, s.description) : null));
+      point.style.setProperty('--accent', S.scenarioColor(s));
+      return point;
     };
     const endpoint = (driver, end, side) => h('div', { class: 'axis-end ' + side },
       h('strong', {}, driver.name || tr('Driver')), h('span', {}, driver[end] || tr(end === 'high' ? 'High' : 'Low')));
-    const matrix = ({ x, y, cells }) => h('div', { class: 'scenario-plot' },
-      endpoint(y, 'high', 'north'), endpoint(y, 'low', 'south'),
-      endpoint(x, 'low', 'west'), endpoint(x, 'high', 'east'),
+    const matrix = ({ x, y, cells }) => h('div', { class: 'scenario-plot' + (x ? '' : ' standalone') },
+      x ? [endpoint(y, 'high', 'north'), endpoint(y, 'low', 'south'),
+        endpoint(x, 'low', 'west'), endpoint(x, 'high', 'east')] : null,
       h('div', { class: 'cross-axis horizontal', 'aria-hidden': 'true' }),
       h('div', { class: 'cross-axis vertical', 'aria-hidden': 'true' }),
       cells.map((items, i) => h('div', { class: 'plot-quadrant q' + i + (items.length ? '' : ' vacant') },
         items.length ? items.map(card) : h('span', { class: 'small muted' }, tr('No selection')))));
     return h('figure', { class: 'scenario-chart' },
-      h('figcaption', {}, h('strong', {}, tr('Selected scenarios')), h('span', { class: 'badge teal' }, selected.length),
-        h('span', { class: 'small muted' }, tr('Attention = plausibility × impact'))),
-      plots.map(matrix),
-      unrated.length ? h('div', { class: 'unplaced-cases' },
-        h('div', { class: 'small muted' }, tr('Choose a quadrant or set both ratings to plot these cases.')), unrated.map(card)) : null);
+      h('figcaption', {}, h('strong', {}, tr('Selected scenarios')), h('span', { class: 'badge teal' }, selected.length)),
+      plots.map(matrix));
   }
 
   function renderScenarios() {
@@ -879,7 +877,7 @@
     };
     const add = (caseType) => {
       const key = 'custom:' + S.uid('s');
-      Object.assign(scenarioAt(key), { caseType, selected: true });
+      Object.assign(scenarioAt(key), { caseType, selected: true, position: S.defaultPosition(caseType) });
       save(); rerender();
       const last = Array.from(document.querySelectorAll('.custom-cases .quad')).pop();
       last.scrollIntoView({ block: 'center' });
@@ -890,6 +888,18 @@
       const custom = key.startsWith('custom:');
       const options = Object.entries(S.CASE_TYPES);
       if (!custom || !s.caseType) options.unshift(['', tr('Automatic')]);
+      const positions = [tr('Top left'), tr('Top right'), tr('Bottom left'), tr('Bottom right')];
+      const reset = h('button', { type: 'button', class: 'small', hidden: !s.color, onclick: () => {
+        s.color = '';
+        picker.value = S.scenarioColor(s);
+        reset.hidden = true;
+        save(); refresh();
+      } }, tr('Reset color'));
+      const picker = h('input', { type: 'color', value: S.scenarioColor(s), oninput: (ev) => {
+        s.color = ev.target.value;
+        reset.hidden = false;
+        save(); refresh();
+      } });
       const box = h('div', { class: 'quad' + (s.selected ? ' selected' : '') },
         h('div', { class: 'row' },
           h('select', { value: s.caseType || '', 'aria-label': tr('Case type'), onchange: (ev) => {
@@ -900,17 +910,22 @@
           h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.selected, onchange: (ev) => {
             s.selected = ev.target.checked; save(); rerender();
           } }), tr('Selected')),
+          h('label', { class: 'row' }, picker, tr('Card color')), reset,
           custom ? removeBtn(() => {
             if (!window.confirm(tr('Remove this scenario? Its indicators will remain in the project.'))) return;
             delete state.scenarios[key]; save(); rerender();
           }, 'scenario') : null),
         where ? h('div', { class: 'where' }, where) : null,
         field(s, 'title', { placeholder: tr('Scenario name'), label: tr('Scenario name'), onInput: refresh }),
-        custom && placements.length ? h('label', {}, tr('Matrix quadrant'),
-          h('select', { value: placements.some(([id]) => id === s.quadrant) ? s.quadrant : '', onchange: (ev) => {
-            s.quadrant = ev.target.value;
+        field(s, 'description', { placeholder: tr('Short description (optional)'), label: tr('Short description'),
+          maxlength: S.DESCRIPTION_LIMIT, onInput: refresh }),
+        custom ? h('label', { class: 'placement' }, tr('Matrix quadrant'),
+          h('select', { value: placements.some(([id]) => id === s.quadrant) ? s.quadrant : String(s.position), onchange: (ev) => {
+            const v = ev.target.value;
+            s.quadrant = v.includes('|') ? v : '';
+            if (!s.quadrant) s.position = Number(v);
             save(); rerender();
-          } }, h('option', { value: '' }, tr('Standalone · use ratings')),
+          } }, h('optgroup', { label: tr('Standalone') }, positions.map((name, i) => h('option', { value: String(i) }, name))),
           placements.map(([value, name]) => h('option', { value }, name)))) : null,
         field(s, 'story', { multi: true, rows: 3, placeholder: tr('How could this world plausibly come about?'), label: tr('Story'),
           onInput: () => { if (!custom && !s.selected && !s.title) refresh(); } }),

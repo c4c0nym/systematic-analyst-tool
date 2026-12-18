@@ -308,7 +308,20 @@
   }
 
   const CASE_TYPES = { best: tr('Best case'), worst: tr('Worst case'), wildcard: 'Wildcard' };
+  const DESCRIPTION_LIMIT = 120;
+  const CASE_COLORS = { best: '#29976d', worst: '#da604c', wildcard: '#8264c7' };
+  const validColor = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
   const validCase = (type) => typeof type === 'string' && Object.hasOwn(CASE_TYPES, type);
+
+  function scenarioColor(s) {
+    if (validColor(s.color)) return s.color;
+    if (validCase(s.caseType)) return CASE_COLORS[s.caseType];
+    return isWildcard(s) ? CASE_COLORS.wildcard : '#4187ad';
+  }
+
+  function defaultPosition(caseType) {
+    return caseType === 'best' ? 0 : caseType === 'worst' ? 3 : 1;
+  }
 
   function isWildcard(s) {
     if (validCase(s.caseType)) return s.caseType === 'wildcard';
@@ -331,7 +344,7 @@
   function scenarioList(scenarios, drivers, selectedIds) {
     const live = new Set(scenarioMatrices(drivers, selectedIds).flatMap((m) => m.quadrants.map((q) => q.key)));
     return Object.entries(scenarios || {})
-      .filter(([key, s]) => s && (key.startsWith('custom:') || (live.has(key) && (s.title || s.story || s.selected))))
+      .filter(([key, s]) => s && (key.startsWith('custom:') || (live.has(key) && (s.title || s.description || s.story || s.selected))))
       .map(([key, s]) => {
         const caseType = validCase(s.caseType) ? s.caseType : isWildcard(s) ? 'wildcard' : '';
         const quadrant = key.startsWith('custom:') ? (live.has(s.quadrant) ? s.quadrant : '') : key;
@@ -350,27 +363,26 @@
     return scenarioList(state.scenarios, state.drivers, state.scenarioDrivers).filter((s) => s.selected);
   }
 
-  /** Keep each pair of drivers on its own axes. Scores only position standalone cases. */
+  /** Driver pairs keep their axes. Standalone cards have user-selected positions. */
   function scenarioPlots(state, selected = scenarioOverview(state)) {
     const plots = [];
     for (const { x, y, quadrants } of scenarioMatrices(state.drivers, state.scenarioDrivers)) {
       const cells = quadrants.map((q) => selected.filter((s) => s.quadrant === q.key));
       if (cells.some((cell) => cell.length)) plots.push({ x, y, cells });
     }
-    const standalone = selected.filter((s) => !s.quadrant);
     const cells = [[], [], [], []];
-    for (const s of standalone) {
-      if (s.attention) cells[(s.impact >= 3 ? 0 : 2) + (s.plausibility >= 3 ? 1 : 0)].push(s);
+    for (const s of selected) {
+      if (!s.quadrant) cells[s.position ?? defaultPosition(s.caseType)].push(s);
     }
-    if (cells.some((cell) => cell.length)) {
-      const scale = { low: '1–2', high: '3–5' };
-      plots.push({ x: { name: tr('Plausibility'), ...scale }, y: { name: 'Impact', ...scale }, cells });
-    }
-    return { plots, unrated: standalone.filter((s) => !s.attention) };
+    if (cells.some((cell) => cell.length)) plots.push({ cells });
+    return plots;
   }
 
   function matrixTable({ x, y, cells }) {
-    const label = (cell) => cell.map((s) => s.code + ' · ' + s.name).join('\n') || '—';
+    const label = (cell) => cell.map((s) => s.code + ' · ' + s.name + (s.description ? ' — ' + s.description : '')).join('\n') || '—';
+    if (!x) return table([tr('Left'), tr('Right')], [
+      [label(cells[0]), label(cells[1])], [label(cells[2]), label(cells[3])],
+    ]);
     return table([`↑ ${y.name || tr('Driver')} / ${x.name || tr('Driver')} →`, x.low || tr('Low'), x.high || tr('High')], [
       [y.high || tr('High'), label(cells[0]), label(cells[1])],
       [y.low || tr('Low'), label(cells[2]), label(cells[3])],
@@ -994,14 +1006,23 @@
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
-  function normalizeScenario(value) {
+  function normalizeScenario(value, key) {
     const row = obj(value);
     const rating = (n) => /^[1-5]$/.test(str(n)) ? Number(n) : 0;
-    return {
+    const result = {
       ...row, title: str(row.title), story: str(row.story), selected: row.selected === true,
+      description: str(row.description).slice(0, DESCRIPTION_LIMIT),
+      color: validColor(row.color) ? row.color : '',
       plausibility: rating(row.plausibility), impact: rating(row.impact),
       caseType: validCase(row.caseType) ? row.caseType : '',
     };
+    if (key.startsWith('custom:') && ![0, 1, 2, 3].includes(row.position)) {
+      // Preserve the last location of a saved standalone card from the score-based layout.
+      result.position = result.impact && result.plausibility
+        ? (result.impact >= 3 ? 0 : 2) + (result.plausibility >= 3 ? 1 : 0)
+        : defaultPosition(result.caseType);
+    }
+    return result;
   }
 
   /** Accept anything that looks like a saved project and fill in what is missing. */
@@ -1025,7 +1046,7 @@
       ratings: obj(s.ratings),
       drivers: arr(s.drivers).map(withId('d')),
       scenarioDrivers: arr(s.scenarioDrivers).map(str),
-      scenarios: Object.fromEntries(Object.entries(obj(s.scenarios)).map(([key, row]) => [key, normalizeScenario(row)])),
+      scenarios: Object.fromEntries(Object.entries(obj(s.scenarios)).map(([key, row]) => [key, normalizeScenario(row, key)])),
       indicatorFrame: s.indicatorFrame === 'hypotheses' ? 'hypotheses' : 'scenarios',
       indicators: arr(s.indicators).map(withId('i')),
       deception: { answers: obj(s.deception?.answers), notes: str(s.deception?.notes) },
@@ -1243,7 +1264,7 @@
       out.push(tr('## Scenarios'), '', scenarioTable(scen), '');
       // The rich preview replaces the overview table with the interactive view's 2×2 layout.
       if (!richPreview) {
-        for (const plot of scenarioPlots(s, scen).plots) out.push(matrixTable(plot), '');
+        for (const plot of scenarioPlots(s, scen)) out.push(matrixTable(plot), '');
       }
       for (const x of scen) {
         out.push(`### ${x.code} · ${x.name}${x.caseLabel && x.name !== x.caseLabel ? ' · ' + x.caseLabel : ''}`, '');
@@ -1365,7 +1386,7 @@
     RELIABILITY, INFO_CREDIBILITY, EVIDENCE_TYPES, evidenceWeight, qualityChecks,
     ACH_RATINGS, rating, achScores, achRanking, diagnosticity, achSensitivity, achSummary, achWarnings,
     DRIVER_CATEGORIES, DRIVER_CLASSES, classifyDriver, suggestScenarioDrivers,
-    CASE_TYPES, OVERVIEW_COLUMNS, scenarioOverview, scenarioPlots, scenarioTable,
+    CASE_TYPES, DESCRIPTION_LIMIT, scenarioColor, defaultPosition, OVERVIEW_COLUMNS, scenarioOverview, scenarioPlots, scenarioTable,
     quadrantKey, scenarioMatrices, matrixCount, votesPerParticipant, isWildcard, scenarioAttention, describeQuadrant, scenarioList,
     LIKELIHOOD, VALIDATOR_POINTS, INDICATOR_CRITERIA, INDICATOR_STATUS, validateIndicator, indicatorMomentum, indicatorFrame,
     DECEPTION_CHECKLIST, deceptionAssessment,

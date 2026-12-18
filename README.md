@@ -101,16 +101,18 @@ Choosing a type selects that scenario. With **Automatic**, a plausibility of 1�
 of 4–5 flag a wildcard.
 
 Each driver pair gets a **2 × 2 overview** with its original axes and endpoints. Click a title
-to jump to the editor. For an added case, use **Matrix quadrant** to place it alongside a
-driver-based scenario. Standalone cases use a separate plausibility × impact matrix with
-ratings grouped into 1–2 and 3–5. They stay in a list until you set both ratings.
+to edit the card. Add a **Short description** of up to 120 characters and use **Card color**
+to customize the accent. **Reset color** restores the default for that case type.
+
+Use **Matrix quadrant** to put an added case alongside a driver-based scenario or choose
+a corner of the standalone matrix. Ratings still determine the ranking below the editor.
 Clear **Selected** to remove a scenario from the comparison and report while keeping it in your project.
 
 The same chart appears in **Report** and when printing or saving a PDF. The Markdown export
 includes a 2 × 2 table per matrix, rating bars and scores.
 
 <p align="center">
-  <img src="docs/scenarios.png" alt="Selected scenarios in a 2 × 2 matrix with driver endpoints, case labels and scores" width="100%">
+  <img src="docs/scenarios.png" alt="Selected scenarios in a 2 × 2 matrix with driver endpoints, case labels and short descriptions" width="100%">
 </p>
 
 ## Quick start
