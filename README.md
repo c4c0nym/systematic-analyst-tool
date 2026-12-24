@@ -182,6 +182,9 @@ because they are likely at home and unlikely everywhere else.
 uncertainty and a candidate scenario axis. High impact with low uncertainty makes it a key driver
 to build into every scenario.
 
+**Incomplete matrices.** A hypothesis without ratings is not ranked, there is no conclusion until
+two hypotheses are rated, and empty cells limit confidence to Moderate.
+
 **Analytic confidence.** This is a transparent heuristic based on the ACH margin, sensitivity
 results, the credibility of the diagnostic evidence, unsupported high-impact assumptions and
 the level of deception concern. The report lists every factor so the reader can see why.
@@ -214,6 +217,14 @@ js/example.js     the worked example
 test/             node:test unit tests for sat.js
 ```
 
+- **Storage is per origin.** The project is saved in this browser's local storage, together with
+  one previous project for **Restore previous**. Clear the site data to remove both. All project
+  pages of one `github.io` account share that storage, so use the live demo for TLP:CLEAR material
+  only. For real cases run a local copy on its own port
+  (`python3 -m http.server 8765 --bind 127.0.0.1`), or host it on a domain of its own.
+- **TLP marking.** The report starts and ends with the label, matrix exports carry it top and
+  bottom, and printed pages get it in the header and footer (Chromium-based browsers; check the PDF
+  elsewhere). An unrecognised label in an imported file becomes TLP:RED.
 - **Offline and private by design.** The page makes no network requests, and a Content
   Security Policy (`connect-src 'none'`) enforces that. Case data stays in your browser unless
   you export it, which matters for anything above TLP:CLEAR.

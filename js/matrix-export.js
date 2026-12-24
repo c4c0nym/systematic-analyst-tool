@@ -37,7 +37,24 @@
     return '#' + channel(1) + channel(3) + channel(5);
   }
 
-  function render(plot, S, h, ctx, background = 'white') {
+  const TLP_COLORS = { 'TLP:CLEAR': '#ffffff', 'TLP:GREEN': '#33ff00', 'TLP:AMBER': '#ffc000', 'TLP:AMBER+STRICT': '#ffc000', 'TLP:RED': '#ff2b2b' };
+  const TLP_BAND = 48;
+
+  // The label sits in its own band above and below the drawing, right-aligned.
+  function mark(h, shapes, height, tlp, transparent) {
+    const total = height + 2 * TLP_BAND;
+    const label = (top) => [
+      h('rect', { x: WIDTH - 308, y: top + 8, width: 284, height: 32, rx: 0, fill: '#000000' }),
+      h('text', { x: WIDTH - 32, y: top + 31, fill: TLP_COLORS[tlp], 'font-size': 22, 'font-weight': 700, 'text-anchor': 'end', 'font-family': FONT }, tlp),
+    ];
+    return { total, nodes: [
+      ...(transparent ? [] : [h('rect', { x: 0, y: 0, width: WIDTH, height: total, rx: 0, fill: '#ffffff' })]),
+      h('g', { transform: `translate(0 ${TLP_BAND})` }, shapes),
+      ...label(0), ...label(height + TLP_BAND),
+    ] };
+  }
+
+  function render(plot, S, h, ctx, background = 'white', tlp = '') {
     const { x, y, cells } = plot;
     const dark = background === 'transparent-dark';
     const transparent = dark || background === 'transparent-light';
@@ -147,15 +164,16 @@
         top += item.minH + extra + 16;
       }
     });
-    const svg = h('svg', { width: WIDTH, height, viewBox: `0 0 ${WIDTH} ${height}` },
-      h('title', {}, S.tr('Selected scenarios')), shapes);
-    return { svg, width: WIDTH, height };
+    const marked = TLP_COLORS[tlp] ? mark(h, shapes, height, tlp, transparent) : { total: height, nodes: shapes };
+    const svg = h('svg', { width: WIDTH, height: marked.total, viewBox: `0 0 ${WIDTH} ${marked.total}` },
+      h('title', {}, S.tr('Selected scenarios')), marked.nodes);
+    return { svg, width: WIDTH, height: marked.total };
   }
 
-  async function exportImage(plot, S, h, format, background) {
+  async function exportImage(plot, S, h, format, background, tlp) {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    const { svg, width, height } = render(plot, S, h, ctx, background);
+    const { svg, width, height } = render(plot, S, h, ctx, background, tlp);
     const source = new XMLSerializer().serializeToString(svg);
     if (format === 'svg') return new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
 

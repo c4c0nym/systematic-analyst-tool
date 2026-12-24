@@ -152,15 +152,32 @@
   }
 
   /** Sort by weighted inconsistency (ascending) with competition ranking for ties. */
+  // A hypothesis nobody has rated scores 0, which would look unbeatable. It gets no rank, and
+  // there is no ranking at all until at least two hypotheses can be compared.
   function achRanking(hypotheses, evidence, ratings, exclude) {
-    const scores = achScores(hypotheses, evidence, ratings, exclude)
-      .sort((a, b) => a.inconsistency - b.inconsistency);
+    const scores = achScores(hypotheses, evidence, ratings, exclude);
+    const comparable = scores.filter((s) => s.rated).length >= Math.min(2, hypotheses.length);
+    const ranked = (s) => comparable && s.rated > 0;
+    scores.sort((a, b) => ranked(b) - ranked(a) || a.inconsistency - b.inconsistency);
     let rank = 0;
     scores.forEach((s, i) => {
+      if (!ranked(s)) { s.rank = null; return; }
       if (i === 0 || s.inconsistency !== scores[i - 1].inconsistency) rank = i + 1;
       s.rank = rank;
     });
     return scores;
+  }
+
+  /** Empty cells in the matrix, and the hypotheses that have no rating at all. */
+  function achCoverage(hypotheses, evidence, ratings) {
+    let missing = 0;
+    const unrated = [];
+    for (const h of hypotheses) {
+      const empty = evidence.filter((e) => !rating(ratings, e.id, h.id)).length;
+      missing += empty;
+      if (empty === evidence.length) unrated.push(h.id);
+    }
+    return { missing, unrated };
   }
 
   function leaders(ranking) {
@@ -201,13 +218,14 @@
 
   function achSummary(hypotheses, evidence, ratings) {
     const ranking = achRanking(hypotheses, evidence, ratings);
-    const rated = ranking.some((s) => s.rated > 0);
+    const rated = ranking.some((s) => s.rank !== null);
     const lead = rated ? leaders(ranking) : [];
     const second = ranking.find((s) => s.rank > 1);
     const margin = lead.length === 1 && second ? round(second.inconsistency - ranking[0].inconsistency) : 0;
     const diag = evidence.map((e) => ({ id: e.id, ...diagnosticity(e.id, ratings, hypotheses) }));
     return {
       ranking,
+      ...achCoverage(hypotheses, evidence, ratings),
       leaders: lead,
       margin,
       critical: rated ? achSensitivity(hypotheses, evidence, ratings) : [],
@@ -222,6 +240,9 @@
     if (hypotheses.length && !hypotheses.some((h) => h.deception)) {
       w.push(tr('No hypothesis covers deception or a false flag. In attribution, consider adding one (e.g. an actor posing as another).'));
     }
+    const { missing, unrated } = achCoverage(hypotheses, evidence, ratings);
+    if (evidence.length && unrated.length) w.push(tr`${unrated.length} hypothesis(es) have no ratings and are left out of the ranking.`);
+    if (missing) w.push(tr`The matrix is incomplete: ${missing} cell(s) are not rated.`);
     const empty = [];
     for (const e of evidence) {
       if (hypotheses.every((h) => !rating(ratings, e.id, h.id))) empty.push(e);
@@ -912,7 +933,8 @@
     }
     const s = achSummary(hypotheses, evidence, ratings);
     if (!s.leaders.length) {
-      return { level: tr('Not assessed'), score: 0, reasons: [{ sign: -1, text: tr('The ACH matrix is not rated yet.') }] };
+      const text = s.ranking.some((r) => r.rated) ? tr('Rate at least two hypotheses before drawing a conclusion.') : tr('The ACH matrix is not rated yet.');
+      return { level: tr('Not assessed'), score: 0, reasons: [{ sign: -1, text }] };
     }
     if (s.leaders.length !== 1) {
       score -= 2;
@@ -947,7 +969,8 @@
     }
     const dec = deceptionAssessment(state.deception?.answers);
     if (dec.level === tr('High')) { score -= 1; reasons.push({ sign: -1, text: tr('Deception Detection shows a high concern.') }); }
-    const level = score >= 2 ? tr('High') : score >= 0 ? tr('Moderate') : tr('Low');
+    if (s.missing) reasons.push({ sign: -1, text: tr`The matrix is incomplete (${s.missing} empty cell(s)), so confidence cannot be higher than Moderate.` });
+    const level = score >= 2 && !s.missing ? tr('High') : score >= 0 ? tr('Moderate') : tr('Low');
     return { level, score, reasons };
   }
 
@@ -955,6 +978,14 @@
   // State
   // ---------------------------------------------------------------------------------------------
   const TLP = ['TLP:CLEAR', 'TLP:GREEN', 'TLP:AMBER', 'TLP:AMBER+STRICT', 'TLP:RED'];
+
+  /** Only TLP 2.0 labels. An unrecognised marking becomes the most restrictive one. */
+  function normalizeTlp(value) {
+    const label = String(value ?? '').replace(/\s+/g, '').toUpperCase();
+    if (!label) return 'TLP:AMBER';
+    if (label === 'TLP:WHITE') return 'TLP:CLEAR'; // TLP 1.0 name
+    return TLP.includes(label) ? label : 'TLP:RED';
+  }
 
   function emptyState() {
     return {
@@ -1031,6 +1062,7 @@
     const s = obj(input);
     const meta = { ...base.meta };
     for (const k of Object.keys(meta)) if (s.meta && s.meta[k] != null) meta[k] = str(s.meta[k]);
+    meta.tlp = normalizeTlp(meta.tlp);
     const withId = (prefix) => (x) => ({ ...obj(x), id: str(obj(x).id) || uid(prefix) });
     const challenge = {};
     for (const [k, v] of Object.entries(base.challenge)) {
@@ -1079,6 +1111,19 @@
       judgments: arr(s.judgments).map(withId('j')),
       selfCritique: obj(s.selfCritique),
     };
+  }
+
+  /** True when nothing in the project differs from a new one. */
+  function isEmptyState(state) {
+    const s = normalize(state);
+    s.meta.updated = '';
+    s.ratings = Object.fromEntries(Object.entries(s.ratings).filter(([, row]) => Object.values(obj(row)).some(Boolean)));
+    return JSON.stringify(s) === JSON.stringify(emptyState());
+  }
+
+  /** A saved project has a version and a meta block. Anything else would open as an empty project. */
+  function isProjectFile(data) {
+    return obj(data).version === 1 && data.meta !== undefined && obj(data.meta) === data.meta;
   }
 
   /** The things indicators can point to: selected scenarios, or the ACH hypotheses. */
@@ -1136,7 +1181,9 @@
       } else if (sum.leaders.length > 1) {
         out.push(tr`The evidence does not separate ${sum.leaders.map(hName).join(tr(' and '))} (analytic confidence: **${conf.level}**).`);
       } else {
-        out.push(tr('_The ACH matrix is not rated yet, so there is no conclusion._'));
+        out.push(sum.ranking.some((r) => r.rated)
+          ? tr('_Fewer than two hypotheses are rated, so there is no conclusion._')
+          : tr('_The ACH matrix is not rated yet, so there is no conclusion._'));
       }
       out.push('');
       for (const r of conf.reasons) if (r.text) out.push(`- ${r.sign > 0 ? '▲' : '▼'} ${r.text}`);
@@ -1198,7 +1245,7 @@
       out.push(tr('## Analysis of Competing Hypotheses'), '');
       out.push(tr('Ranked by weighted inconsistency (lower is more likely). ACH works by ruling hypotheses out, so consistent evidence is shown for information only.'), '');
       out.push(table([tr('Rank'), tr('Hypothesis'), tr('Weighted inconsistency'), tr('Inconsistent items'), tr('Consistent items')],
-        sum.ranking.map((r) => [r.rank, hName(r.id), r.inconsistency, r.inconsistent, r.consistent])));
+        sum.ranking.map((r) => [r.rank ?? '·', hName(r.id), r.rank === null ? '·' : r.inconsistency, r.inconsistent, r.consistent])));
       out.push('');
       if (s.evidence.length) {
         const ordered = [...s.evidence].sort((a, b) => sum.diagnosticity[b.id].value - sum.diagnosticity[a.id].value);
@@ -1214,7 +1261,7 @@
         out.push(tr('If one of these items proved wrong, misleading or planted, the leading hypothesis would change:'), '');
         for (const c of sum.critical) {
           const e = s.evidence.find((x) => x.id === c.evidenceId);
-          out.push(`- ${e ? e.text : c.evidenceId} → ${c.newLeaders.map(hName).join(' / ')}`);
+          out.push(`- ${e ? e.text : c.evidenceId} → ${c.newLeaders.map(hName).join(' / ') || tr('no conclusion')}`);
         }
         out.push('');
       }
@@ -1375,6 +1422,7 @@
     }
 
     out.push('---', '', tr('_Structured analytic techniques based on the US Government\'s "A Tradecraft Primer" (2009) and Beebe & Pherson, "Cases in Intelligence Analysis". Scores support the analyst\'s judgment; they do not replace it._'));
+    out.push('', `**${m.tlp}**`);
     // Table rows are escaped in cell(); every other line is escaped here.
     const safe = out.join('\n').split('\n').map((l) => (l.startsWith('|') ? l : noHtml(l))).join('\n');
     return `${safe}\n`;
@@ -1398,6 +1446,6 @@
     forceFieldSummary, pcffSummary, decisionMatrixScores,
     ICD203, CONFIDENCE, judgmentLabel, judgmentSentence, judgmentChecks,
     SELF_CRITIQUE, SELF_CRITIQUE_STATUS,
-    TLP, emptyState, normalize, buildReport,
+    TLP, emptyState, normalize, isEmptyState, isProjectFile, buildReport,
   };
 });
