@@ -3,6 +3,15 @@
 (function (root) {
   'use strict';
   const nl = {
+    "{0} hypothesis(es) have no ratings and are left out of the ranking.": "Hypothesen zonder beoordeling, niet meegenomen in de rangorde: {0}.",
+    "The matrix is incomplete: {0} cell(s) are not rated.": "De matrix is onvolledig. Niet beoordeelde cellen: {0}.",
+    "Rate at least two hypotheses before drawing a conclusion.": "Beoordeel minstens twee hypothesen voordat je een conclusie trekt.",
+    "The matrix is incomplete ({0} empty cell(s)), so confidence cannot be higher than Moderate.": "De matrix is onvolledig (lege cellen: {0}), dus het vertrouwen kan niet hoger zijn dan Gemiddeld.",
+    "_Fewer than two hypotheses are rated, so there is no conclusion._": "_Er zijn minder dan twee hypothesen beoordeeld, dus er is geen conclusie._",
+    "no conclusion": "geen conclusie",
+    "Replace the current project with this file? Save the current one first if you want to keep it.": "Het huidige project vervangen door dit bestand? Sla het eerst op als je het wilt bewaren.",
+    "Restore previous": "Vorige herstellen",
+    "Demo on a shared address: other pages on this github.io account can read what you enter here. Use a local copy for anything that is not TLP:CLEAR.": "Demo op een gedeeld adres: andere pagina's van dit github.io-account kunnen lezen wat je hier invoert. Gebruik een lokale kopie voor alles wat niet TLP:CLEAR is.",
     "Criterion": "Criterium",
     "lead": "leidend",
     "High": "Hoog",

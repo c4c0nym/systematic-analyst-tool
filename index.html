@@ -25,6 +25,7 @@
       <button type="button" id="btn-new">New</button>
       <button type="button" id="btn-example">Load example</button>
       <button type="button" id="btn-import">Open…</button>
+      <button type="button" id="btn-restore" hidden>Restore previous</button>
       <button type="button" id="btn-export" class="primary">Save project</button>
       <select id="language" aria-label="Language">
         <option value="en" lang="en" title="English">EN</option>
@@ -34,6 +35,7 @@
       <input type="file" id="file-input" accept="application/json,.json" hidden>
     </div>
   </header>
+  <p id="shared-warning" class="shared-warning" role="note" hidden></p>
   <div class="layout">
     <nav id="nav" class="sidebar" aria-label="Techniques"></nav>
     <main id="main" tabindex="-1"></main>

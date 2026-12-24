@@ -156,8 +156,20 @@
   window.addEventListener('pagehide', flushSave);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 
+  // One earlier project is kept, so replacing the current one can be undone.
+  const PREVIOUS_KEY = 'sat:previous';
+  let previous = null;
+  try { previous = localStorage.getItem(PREVIOUS_KEY); } catch { /* storage disabled */ }
+  const paintRestoreButton = () => { $('#btn-restore').hidden = !previous; };
+
   function replaceState(next) {
-    state = S.normalize(next);
+    const replacement = S.normalize(next);
+    if (!isEmpty()) {
+      previous = JSON.stringify(state);
+      try { localStorage.setItem(PREVIOUS_KEY, previous); } catch { /* kept for this page only */ }
+      paintRestoreButton();
+    }
+    state = replacement;
     save();
     renderNav();
     go('overview');
@@ -247,11 +259,26 @@
     }));
   }
 
+  // TLP 2.0 asks for the label at the top and bottom of every page. A constructed stylesheet
+  // is allowed by the CSP and also works when the app is opened from disk.
+  const TLP_COLORS = { 'TLP:CLEAR': '#ffffff', 'TLP:GREEN': '#33ff00', 'TLP:AMBER': '#ffc000', 'TLP:AMBER+STRICT': '#ffc000', 'TLP:RED': '#ff2b2b' };
+  let pageSheet = null;
+  try {
+    pageSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
+  } catch { pageSheet = null; /* older browser: the report still carries the label at start and end */ }
+  function paintPageMarking(label) {
+    if (!pageSheet) return;
+    const box = `content: "${label}"; color: ${TLP_COLORS[label]}; background: #000; font: bold 12pt monospace; padding: 2pt 6pt; margin: 4pt 0; white-space: nowrap; width: 58mm; text-align: center; print-color-adjust: exact; -webkit-print-color-adjust: exact;`;
+    pageSheet.replaceSync(`@page { margin: 18mm 14mm; @top-right { ${box} } @bottom-right { ${box} } }`);
+  }
+
   function updateTopbar() {
     $('#project-title').textContent = state.meta.title || tr('Untitled analysis');
     const tlp = $('#tlp-badge');
     tlp.textContent = state.meta.tlp;
     tlp.dataset.tlp = state.meta.tlp;
+    paintPageMarking(state.meta.tlp);
     document.title = `${state.meta.title ? `${state.meta.title} · ` : ''}Systematic Analyst Tool (SAT)`;
   }
 
@@ -274,10 +301,7 @@
   // -------------------------------------------------------------------------------------------
   // Overview
   // -------------------------------------------------------------------------------------------
-  function isEmpty() {
-    return !state.meta.title && !state.assumptions.length && !state.evidence.length &&
-      !state.hypotheses.length && !state.drivers.length && !Object.keys(state.scenarios).length;
-  }
+  const isEmpty = () => S.isEmptyState(state);
 
   function renderOverview() {
     const m = state.meta;
@@ -542,7 +566,7 @@
     const score = Object.fromEntries(sum.ranking.map((r) => [r.id, r]));
     const critical = new Set(sum.critical.map((c) => c.evidenceId));
     const cols = hyps.map((x, i) => ({ x, i }));
-    if (ui.achCols === 'rank') cols.sort((a, b) => score[a.x.id].inconsistency - score[b.x.id].inconsistency);
+    if (ui.achCols === 'rank') cols.sort((a, b) => (score[a.x.id].rank ?? Infinity) - (score[b.x.id].rank ?? Infinity));
     const rows = ev.map((e, i) => ({ e, i }));
     if (ui.achRows === 'diag') rows.sort((a, b) => sum.diagnosticity[b.e.id].value - sum.diagnosticity[a.e.id].value);
 
@@ -551,10 +575,10 @@
       h('th', {}, tr('Evidence')), h('th', { class: 'num' }, tr('Weight')), h('th', { class: 'num' }, tr('Diagnostic')),
       cols.map(({ x, i }) => h('th', {
         class: `hyp ${sum.leaders.includes(x.id) ? 'leader' : ''}`, title: x.text,
-      }, h('span', { class: 'rank' }, `${hLabel(i)} · #${score[x.id].rank}`), S.truncate(x.text, 48) || tr('(unnamed)'), x.deception ? h('div', {}, badge('deception', 'lav')) : null)));
+      }, h('span', { class: 'rank' }, `${hLabel(i)} · ${score[x.id].rank === null ? tr('Not rated') : `#${score[x.id].rank}`}`), S.truncate(x.text, 48) || tr('(unnamed)'), x.deception ? h('div', {}, badge('deception', 'lav')) : null)));
     const scoreRow = h('tr', { class: 'score' },
       h('td', { colspan: 3 }, tr('Weighted inconsistency (lower = more likely)')),
-      cols.map(({ x }) => h('td', {}, String(score[x.id].inconsistency))));
+      cols.map(({ x }) => h('td', {}, score[x.id].rank === null ? '·' : String(score[x.id].inconsistency))));
     const body = rows.map(({ e, i }) => {
       const d = sum.diagnosticity[e.id];
       state.ratings[e.id] = state.ratings[e.id] || {};
@@ -589,14 +613,14 @@
     const results = h('div', { class: 'grid two' },
       h('div', { class: 'card accent' }, h('h2', {}, tr('Relative likelihood')),
         h('p', { class: 'small muted' }, tr('Shorter bar = fewer weighted inconsistencies.')),
-        h('div', { class: 'bars' }, sum.ranking.map((r) => bar(`#${r.rank} ${name(r.id)}`, r.inconsistency, max, r.rank === 1 ? '' : 'sand', `${r.inconsistency} (${r.inconsistent} I)`))),
+        h('div', { class: 'bars' }, sum.ranking.filter((r) => r.rank !== null).map((r) => bar(`#${r.rank} ${name(r.id)}`, r.inconsistency, max, r.rank === 1 ? '' : 'sand', `${r.inconsistency} (${r.inconsistent} I)`))),
         sum.leaders.length > 1 ? h('p', {}, h('strong', {}, tr('Tie: ')), tr('the evidence does not separate the leading hypotheses. Look for evidence that is inconsistent with one but not the other.')) : null),
       h('div', { class: 'card sand' }, h('h2', {}, tr('Sensitivity')),
         sum.critical.length
           ? [h('p', {}, tr('If one of these items proved wrong, misleading or planted, a different hypothesis would lead:')),
             notes(sum.critical.map((c) => {
               const i = ev.findIndex((x) => x.id === c.evidenceId);
-              return { cls: 'bad', text: `${eLabel(i)} ${S.truncate(ev[i].text, 90)} → ${c.newLeaders.map(name).join(' / ')}` };
+              return { cls: 'bad', text: `${eLabel(i)} ${S.truncate(ev[i].text, 90)} → ${c.newLeaders.map(name).join(' / ') || tr('no conclusion')}` };
             })),
             h('p', { class: 'small muted' }, tr('Corroborate these first. They also show up under Key uncertainties.'))]
           : h('p', {}, tr('No single item of evidence decides the outcome on its own.')),
@@ -845,7 +869,7 @@
         status.textContent = tr('Preparing image…');
         try {
           const mode = background.value;
-          const blob = await window.MatrixExport.exportImage(plot, S, h, format, mode);
+          const blob = await window.MatrixExport.exportImage(plot, S, h, format, mode, state.meta.tlp);
           download(name + (mode === 'white' ? '' : '-' + mode) + '.' + format, blob);
           status.textContent = '';
         } catch {
@@ -1587,11 +1611,15 @@
     if (file.size > MAX_IMPORT) { window.alert(tr('That file is too large for a project file.')); return; }
     try {
       const data = JSON.parse(await file.text());
-      if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('not a project');
-      replaceState(data);
+      if (!S.isProjectFile(data)) throw new Error('not a project');
+      if (isEmpty() || window.confirm(tr('Replace the current project with this file? Save the current one first if you want to keep it.'))) replaceState(data);
     } catch (err) {
       window.alert(tr`Could not open ${file.name}: it is not a Systematic Analyst Tool project file.`);
     }
+  });
+
+  $('#btn-restore').addEventListener('click', () => {
+    try { replaceState(JSON.parse(previous)); } catch { window.alert(tr('Could not read the saved project')); }
   });
 
   window.addEventListener('storage', (ev) => {
@@ -1625,9 +1653,14 @@
     document.documentElement.lang = lang.value;
     lang.setAttribute('aria-label', tr('Language'));
     $('#nav').setAttribute('aria-label', tr('Techniques'));
-    for (const [id, label] of Object.entries({ new: 'New', example: 'Load example', import: 'Open…', export: 'Save project' })) {
+    for (const [id, label] of Object.entries({ new: 'New', example: 'Load example', import: 'Open…', restore: 'Restore previous', export: 'Save project' })) {
       $('#btn-' + id).textContent = tr(label);
     }
+    // Every project page of one github.io account shares an origin, and so its storage.
+    const warning = $('#shared-warning');
+    warning.hidden = !location.hostname.endsWith('.github.io');
+    warning.textContent = tr('Demo on a shared address: other pages on this github.io account can read what you enter here. Use a local copy for anything that is not TLP:CLEAR.');
+    paintRestoreButton();
     paintThemeButton();
   }
   lang.addEventListener('change', () => {
