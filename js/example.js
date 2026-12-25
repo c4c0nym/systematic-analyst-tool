@@ -83,12 +83,12 @@
     },
     indicatorFrame: 'scenarios',
     indicators: [
-      { id: 'i1', text: 'New HMI screenshots from utilities in the region appear on hacktivist channels', home: 'd1|d2|low|high', homeRating: 'HL', ratings: { 'd1|d2|high|low': 'U', 'd1|d2|high|high': 'L' }, status: 'emerging', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: false } },
-      { id: 'i2', text: 'Scanning of VNC/5900 against sector IP ranges increases', home: 'd1|d2|low|high', homeRating: 'L', ratings: { 'd1|d2|high|low': 'C', 'd1|d2|high|high': 'L' }, status: 'observed', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: false } },
+      { id: 'i1', text: 'New HMI screenshots from utilities in the region appear on hacktivist channels', home: 'd1|d2|low|high', homeRating: 'HL', ratings: { 'd1|d2|high|low': 'U', 'd1|d2|high|high': 'L' }, status: 'emerging', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: false }, log: [{ date: '2026-03-03', status: 'emerging' }] },
+      { id: 'i2', text: 'Scanning of VNC/5900 against sector IP ranges increases', home: 'd1|d2|low|high', homeRating: 'L', ratings: { 'd1|d2|high|low': 'C', 'd1|d2|high|high': 'L' }, status: 'observed', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: false }, log: [{ date: '2026-02-27', status: 'emerging' }, { date: '2026-03-02', status: 'observed' }] },
       { id: 'i3', text: 'Credential dumping or unusual admin tooling found on the IT/OT boundary', home: 'd1|d2|high|low', homeRating: 'HL', ratings: { 'd1|d2|low|high': 'HU', 'd1|d2|high|high': 'L' }, status: 'none', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: true } },
       { id: 'i4', text: 'Government advisory names the water sector as a pre-positioning target', home: 'd1|d2|high|low', homeRating: 'L', ratings: { 'd1|d2|low|high': 'U', 'd1|d2|high|high': 'HL' }, status: 'none', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: false } },
       { id: 'i5', text: 'Incidents at several utilities within 24 hours', home: 'd1|d2|high|high', homeRating: 'HL', ratings: { 'd1|d2|low|high': 'U', 'd1|d2|high|low': 'HU' }, status: 'none', criteria: { observable: true, valid: true, reliable: true, stable: true, unique: true } },
-      { id: 'i6', text: 'A persona with no history suddenly claims capable OT attacks', home: 'd1|d2|high|high', homeRating: 'L', ratings: { 'd1|d2|low|high': 'C', 'd1|d2|high|low': 'U' }, status: 'emerging', criteria: { observable: true, valid: true, reliable: false, stable: true, unique: true } },
+      { id: 'i6', text: 'A persona with no history suddenly claims capable OT attacks', home: 'd1|d2|high|high', homeRating: 'L', ratings: { 'd1|d2|low|high': 'C', 'd1|d2|high|low': 'U' }, status: 'emerging', criteria: { observable: true, valid: true, reliable: false, stable: true, unique: true }, log: [{ date: '2026-03-06', status: 'emerging' }] },
     ],
     deception: {
       answers: { w1: 'yes', w2: 'unknown', w3: 'yes', w4: 'no', w5: 'yes', w7: 'yes', m1: 'yes', m2: 'yes', m3: 'yes', m4: 'yes', m5: 'yes', p1: 'unknown', p2: 'unknown', s1: 'yes', s2: 'yes', s4: 'yes', e3: 'no', e4: 'yes', e5: 'yes', e6: 'yes' },
@@ -126,12 +126,12 @@
       deadline: 'Initial assessment to the CISO and ISAC within 48 hours.',
     },
     circleboard: {
-      who: 'A hacktivist channel claims it; the access path used a former contractor’s account. The utility, its operators and downstream water consumers are affected.',
+      who: 'A hacktivist channel claims it.\nThe access path used a former contractor’s account.\nThe utility, its operators and downstream water consumers are affected.',
       what: 'A dosing setpoint on the HMI was changed remotely and reverted by an operator. No harm to water quality is confirmed.',
       how: 'A remote HMI session over VNC with a valid but stale password; no exploit is visible in the logs.',
       when: 'Alarm at 03:15 on 3 March, public claim two hours later. The session lasted about 11 minutes.',
       where: 'One treatment site, through an internet-exposed HMI. Other utilities with the same exposure are at risk.',
-      why: 'Unclear. The claim suggests publicity; the targeted setpoint suggests intent to show impact. Not yet established.',
+      why: 'The claim suggests publicity; the targeted setpoint suggests intent to show impact.\nWhat did the actor gain by waiting two hours with the claim?',
       sowhat: 'The CISO must close the exposed access and decide on disclosure; the ISAC should warn peers within 48 hours.',
     },
     starburst: {
