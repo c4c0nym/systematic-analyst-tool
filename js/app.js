@@ -11,7 +11,7 @@
   const LEGACY_STORE_KEY = 'cti-analyst:project';   // pre-rename key: still read so saved projects survive
   const MAX_IMPORT = 5 * 1024 * 1024;
 
-  const ui = { achRows: 'entry', achCols: 'entry', indSort: false, mhgAll: false, matrixBackground: 'white' };
+  const ui = { achRows: 'entry', achCols: 'entry', indSort: false, mhgAll: false, matrixBackground: 'white', tab: {}, circle: 'who' };
   let state = loadStored();
 
   // -------------------------------------------------------------------------------------------
@@ -163,7 +163,9 @@
   const paintRestoreButton = () => { $('#btn-restore').hidden = !previous; };
 
   function replaceState(next) {
-    const replacement = S.normalize(next);
+    const replacement = S.normalize(JSON.parse(JSON.stringify(next))); // a copy, so edits never reach the worked example
+    ui.tab = {};
+    hideUndo();
     if (!isEmpty()) {
       previous = JSON.stringify(state);
       try { localStorage.setItem(PREVIOUS_KEY, previous); } catch { /* kept for this page only */ }
@@ -220,14 +222,117 @@
   let SECTIONS = sectionsForLanguage();
   const byId = Object.fromEntries(SECTIONS.filter((s) => s.id).map((s) => [s.id, s]));
 
-  function current() {
-    const id = decodeURIComponent(location.hash.slice(1));
-    return byId[id] ? id : 'overview';
+  /** The address holds the technique and, where it has tabs, the open one: #ach/matrix */
+  function route() {
+    return location.hash.slice(1).split('/').map((part) => { try { return decodeURIComponent(part); } catch { return ''; } });
   }
 
-  function go(id) {
-    if (location.hash.slice(1) === id) rerender();
-    else location.hash = id;
+  function current() {
+    const [id] = route();
+    return Object.hasOwn(byId, id) ? id : 'overview';
+  }
+
+  const pathOf = (...parts) => parts.map(encodeURIComponent).join('/');
+
+  function go(path) {
+    if (location.hash.slice(1) === path) { rerender(); settle(); } else location.hash = path;
+  }
+
+  /** The tab in the address, else the one last open here, else the one that fits the state of the work. */
+  function openTab(key, ids, fallback, depth = 1) {
+    const asked = route()[depth];
+    if (ids.includes(asked)) ui.tab[key] = asked;
+    else if (!ids.includes(ui.tab[key])) ui.tab[key] = fallback; // stays open while you work, even when the next step comes within reach
+    return ui.tab[key];
+  }
+
+  /** tabs: [{ id, label, count, step }]. A step shows its number, so the order of work is clear. */
+  function tabBar(label, base, tabs, active, cls) {
+    const move = (ev) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+      if (!step) return;
+      ev.preventDefault();
+      const i = tabs.findIndex((t) => t.id === active);
+      go(pathOf(...base, tabs[(i + step + tabs.length) % tabs.length].id));
+    };
+    return h('div', { class: `tabs ${cls || ''}`, role: 'tablist', 'aria-label': label, onkeydown: move }, tabs.map((t) => h('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(t.id === active), 'aria-controls': 'tab-panel', tabindex: t.id === active ? 0 : -1,
+      title: t.title, onclick: () => go(pathOf(...base, t.id)),
+    }, t.step ? h('span', { class: 'step', 'aria-hidden': 'true' }, t.step) : null, h('span', {}, t.label), t.count ? h('span', { class: 'count' }, t.count) : null)));
+  }
+
+  function tabPanel(...kids) {
+    return h('div', { id: 'tab-panel', role: 'tabpanel' }, kids);
+  }
+
+  /** The way to the next step, at the end of a tab. */
+  function nextStep(label, ...path) {
+    return h('div', { class: 'toolbar next-step' }, h('button', { type: 'button', class: 'primary', onclick: () => go(pathOf(...path)) }, label));
+  }
+
+  // Removing something is done at once, and can be undone for a while.
+  let undoTimer = null;
+  function hideUndo() {
+    clearTimeout(undoTimer);
+    $('#undo').hidden = true;
+    $('#undo').replaceChildren();
+  }
+  function offerUndo(message, restore) {
+    hideUndo();
+    const box = $('#undo');
+    box.append(h('span', {}, message),
+      h('button', { type: 'button', class: 'primary small', onclick: () => { hideUndo(); restore(); save(); rerender(); } }, tr('Undo')),
+      h('button', { type: 'button', class: 'ghost small', title: tr('Close'), 'aria-label': tr('Close'), onclick: hideUndo }, '✕'));
+    box.hidden = false;
+    undoTimer = setTimeout(hideUndo, 20000);
+  }
+
+  /** Remove an item from a list of the project; before() may take related data with it and return how to put it back. */
+  function removeItem(key, item, message, related) {
+    const at = state[key].indexOf(item);
+    if (at < 0) return;
+    state[key].splice(at, 1);
+    const putBack = related ? related() : null;
+    save();
+    rerender();
+    offerUndo(message, () => {
+      state[key].splice(Math.min(at, state[key].length), 0, item);
+      if (putBack) putBack();
+    });
+  }
+
+  function removeEvidence(e) {
+    removeItem('evidence', e, tr`Removed ${eLabel(state.evidence.indexOf(e))}: ${S.truncate(e.text, 60) || tr('(no text)')}`, () => {
+      const row = state.ratings[e.id];
+      delete state.ratings[e.id];
+      return () => { if (row) state.ratings[e.id] = row; };
+    });
+  }
+
+  function removeHypothesis(x) {
+    removeItem('hypotheses', x, tr`Removed ${hLabel(state.hypotheses.indexOf(x))}: ${S.truncate(x.text, 60) || tr('(no text)')}`, () => {
+      const column = Object.entries(state.ratings).filter(([, row]) => row[x.id]).map(([id, row]) => [id, row[x.id]]);
+      for (const row of Object.values(state.ratings)) delete row[x.id];
+      return () => { for (const [id, value] of column) (state.ratings[id] = state.ratings[id] || {})[x.id] = value; };
+    });
+  }
+
+  /** Enter adds; a pasted list becomes one item per line. */
+  function quickAdd(id, placeholder, add) {
+    const input = h('textarea', { id, rows: 1, placeholder, 'aria-label': placeholder });
+    const submit = () => {
+      const lines = input.value.split(/\r?\n/).map((t) => t.replace(/^\s*[-*•]\s+/, '').trim()).filter(Boolean);
+      if (!lines.length) return;
+      lines.forEach(add);
+      save();
+      rerender();
+      $(`#${id}`)?.focus({ preventScroll: true });
+    };
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit(); }
+    });
+    return h('div', { class: 'quick-add' }, input, h('button', { type: 'button', class: 'primary', onclick: submit }, tr('Add')),
+      h('small', { class: 'muted' }, tr('Enter adds it. Paste a list to add one item per line.')));
   }
 
   /** What the Graph view needs: the project, the techniques grouped as in the sidebar, and two actions. */
@@ -282,20 +387,48 @@
     document.title = `${state.meta.title ? `${state.meta.title} · ` : ''}Systematic Analyst Tool (SAT)`;
   }
 
+  let afterRender = null; // a field to go to on the page that is about to open
   function rerender() {
     const main = $('#main');
     const y = window.scrollY;
+    // Building the page again would drop the focus: give it back to the same control, so the keyboard keeps working.
+    const had = main.contains(document.activeElement) ? document.activeElement : null;
+    const label = had && had.getAttribute('aria-label');
+    const index = label ? Array.from(main.querySelectorAll(had.tagName)).indexOf(had) : -1;
     const section = byId[current()];
     main.replaceChildren(section.render());
     renderNav();
     updateTopbar();
     window.scrollTo(0, y);
+    const same = index >= 0 ? main.querySelectorAll(had.tagName)[index] : null;
+    if (same && same.getAttribute('aria-label') === label) same.focus({ preventScroll: true });
   }
 
+  /** Go to the field a click asked for. True when there was one. */
+  function settle() {
+    const run = afterRender;
+    afterRender = null;
+    if (run) run();
+    return Boolean(run);
+  }
+
+  let shown = current();
   window.addEventListener('hashchange', () => {
+    const sameSection = shown === current();
+    shown = current();
     rerender();
-    window.scrollTo(0, 0);
-    $('#main').focus({ preventScroll: true });
+    if (settle()) return;
+    const bars = document.querySelectorAll('#main [role="tablist"]');
+    if (!sameSection || !bars.length) {
+      window.scrollTo(0, 0);
+      $('#main').focus({ preventScroll: true });
+      return;
+    }
+    // Another tab of the same technique: keep the tabs in view and the focus on the open one.
+    const bar = route().length > 2 && bars.length > 1 ? bars[1] : bars[0];
+    const top = bars[0].getBoundingClientRect().top - 70;
+    if (top < 0) window.scrollBy(0, top);
+    bar.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
   });
 
   // -------------------------------------------------------------------------------------------
@@ -471,7 +604,7 @@
       ]));
 
     const rows = state.evidence.map((e, i) => h('tr', {},
-      h('td', { class: 'mono' }, eLabel(i)),
+      h('td', { class: 'mono with-x' }, eLabel(i), removeBtn(() => removeEvidence(e), 'evidence')),
       h('td', {}, field(e, 'text', { multi: true, placeholder: tr('What was observed or reported') })),
       h('td', {}, field(e, 'source', { placeholder: tr('Source') })),
       h('td', {}, choice(e, 'type', S.EVIDENCE_TYPES.map((t) => [t, tr(t)]), { label: 'Type' })),
@@ -485,12 +618,11 @@
         type: 'checkbox', checked: e.corroborated, 'aria-label': tr('Corroborated'),
         onchange: (ev) => { e.corroborated = ev.target.checked; save(); rerender(); },
       })),
-      h('td', { class: 'num mono' }, String(S.evidenceWeight(e))),
-      h('td', {}, removeBtn(() => removeEvidence(e.id), 'evidence'))));
+      h('td', { class: 'num mono' }, String(S.evidenceWeight(e)))));
 
     wrap.append(h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['#', tr('Evidence'), tr('Source'), 'Type', tr('Date'), tr('Admiralty grade'), tr('Credibility'), tr('Relevance'), tr('Corrob.'), tr('ACH weight'), ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 11, class: 'muted' }, tr('No evidence yet.')))))));
+      h('thead', {}, h('tr', {}, ['#', tr('Evidence'), tr('Source'), 'Type', tr('Date'), tr('Admiralty grade'), tr('Credibility'), tr('Relevance'), tr('Corrob.'), tr('ACH weight')].map((t) => h('th', {}, t)))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 10, class: 'muted' }, tr('No evidence yet.')))))));
     wrap.append(h('div', { class: 'toolbar' },
       h('button', { type: 'button', class: 'primary', onclick: () => { state.evidence.push(newEvidence()); save(); rerender(); } }, tr('+ Add evidence')),
       h('span', { class: 'small muted' }, tr('ACH weight = credibility × relevance (High 1.5, Medium 1, Low 0.5).'))));
@@ -500,13 +632,6 @@
       issues.length ? notes(issues.map((x) => ({ text: x.text, cls: x.level === 'warn' ? 'warn' : '' })))
         : h('p', { class: 'muted' }, state.evidence.length ? tr('No problems found. The diagnostic checks use the ACH ratings, so rate the matrix first.') : tr('Add evidence to run the checks.'))));
     return wrap;
-  }
-
-  function removeEvidence(id) {
-    state.evidence = state.evidence.filter((x) => x.id !== id);
-    delete state.ratings[id];
-    save();
-    rerender();
   }
 
   // -------------------------------------------------------------------------------------------
@@ -529,9 +654,21 @@
         tr('Report all hypotheses, including the weaker ones to keep monitoring, and set indicators.'),
       ]));
 
-    wrap.append(renderMHG());
+    const ready = hyps.length > 0 && ev.length > 0;
+    const tabs = [
+      { id: 'hypotheses', step: 1, label: tr('Generate hypotheses'), count: hyps.length },
+      { id: 'evidence', step: 2, label: tr('List evidence'), count: ev.length },
+      { id: 'matrix', step: 3, label: 'Matrix' },
+    ];
+    const tab = openTab('ach', tabs.map((t) => t.id), hyps.length < 2 ? 'hypotheses' : ev.length ? 'matrix' : 'evidence');
+    const panel = { hypotheses: achHypotheses, evidence: achEvidence, matrix: ready ? achMatrix : achNotReady }[tab];
+    wrap.append(tabBar(tr('Steps of the ACH'), ['ach'], tabs, tab), tabPanel(panel()));
+    return wrap;
+  }
 
-    // Hypotheses editor
+  /** Step 1: the list of hypotheses, and the generator to find more. */
+  function achHypotheses() {
+    const hyps = state.hypotheses;
     const hypRows = hyps.map((x, i) => h('tr', {},
       h('td', { class: 'mono' }, hLabel(i)),
       h('td', {}, field(x, 'text', { multi: true, placeholder: tr('Hypothesis') })),
@@ -540,28 +677,51 @@
         onchange: (evt) => { x.deception = evt.target.checked; save(); rerender(); },
       })),
       h('td', {}, field(x, 'missing', { multi: true, placeholder: tr('Evidence we would expect if this were true, but have not seen') })),
-      h('td', {}, removeBtn(() => {
-        state.hypotheses.splice(i, 1);
-        for (const r of Object.values(state.ratings)) delete r[x.id];
-        save(); rerender();
-      }, 'hypothesis'))));
-    wrap.append(h('h2', {}, tr('Hypotheses')),
+      h('td', {}, removeBtn(() => removeHypothesis(x), 'hypothesis'))));
+    return [
       h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, ['#', tr('Hypothesis'), tr('Deception?'), tr('Expected but not seen'), ''].map((t) => h('th', {}, t)))),
         h('tbody', {}, hypRows.length ? hypRows : h('tr', {}, h('td', { colspan: 5, class: 'muted' }, tr('No hypotheses yet.')))))),
-      h('div', { class: 'toolbar' }, h('button', {
-        type: 'button', class: 'primary',
-        onclick: () => { state.hypotheses.push({ id: S.uid('h'), text: '', deception: false, missing: '' }); save(); rerender(); },
-      }, tr('+ Add hypothesis'))));
+      quickAdd('add-hypothesis', tr('Add a hypothesis'), newHypothesis),
+      hyps.length ? notes(S.achWarnings(hyps, [], {}).map((t) => ({ text: t, cls: 'warn' }))) : null,
+      renderMHG(),
+      nextStep(tr('Next: list the evidence →'), 'ach', 'evidence')];
+  }
 
+  /** Step 2: a short version of the evidence list. Sources are graded under Quality of Information. */
+  function achEvidence() {
+    const rows = state.evidence.map((e, i) => h('tr', {},
+      h('td', { class: 'mono' }, eLabel(i)),
+      h('td', {}, field(e, 'text', { multi: true, placeholder: tr('What was observed or reported') }),
+        e.source ? h('small', { class: 'muted' }, tr`Source: ${e.source}`) : null),
+      h('td', {}, choice(e, 'credibility', levels(), { label: tr('Credibility') })),
+      h('td', {}, choice(e, 'relevance', levels(), { label: tr('Relevance') })),
+      h('td', { class: 'num mono' }, String(S.evidenceWeight(e))),
+      h('td', {}, removeBtn(() => removeEvidence(e), 'evidence'))));
+    return [
+      h('p', { class: 'muted' }, tr('Everything that bears on the question, also what is missing. The same list is used under Quality of Information, where you grade the sources. ✕ removes an item together with its ratings.')),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['#', tr('Evidence'), tr('Credibility'), tr('Relevance'), tr('ACH weight'), ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 6, class: 'muted' }, tr('No evidence yet.')))))),
+      quickAdd('add-evidence', tr('Add an item of evidence'), (text) => state.evidence.push(newEvidence(text))),
+      h('div', { class: 'toolbar next-step' },
+        h('button', { type: 'button', class: 'primary', onclick: () => go('ach/matrix') }, tr('Next: rate the matrix →')),
+        h('button', { type: 'button', onclick: () => go('evidence') }, tr('Grade the sources (Quality of Information)')))];
+  }
+
+  function achNotReady() {
+    const noHyps = !state.hypotheses.length;
+    return h('div', { class: 'empty' },
+      h('p', {}, noHyps ? tr('Add hypotheses to build the matrix.') : tr('Add evidence (here or under Quality of Information) to build the matrix.')),
+      h('button', { type: 'button', class: 'primary', onclick: () => go(noHyps ? 'ach/hypotheses' : 'ach/evidence') },
+        noHyps ? tr('Generate hypotheses') : tr('List evidence')));
+  }
+
+  /** Step 3: rate, then read the conclusions below the matrix. */
+  function achMatrix() {
+    const hyps = state.hypotheses;
+    const ev = state.evidence;
     const warnings = S.achWarnings(hyps, ev, state.ratings);
-    if (warnings.length) wrap.append(notes(warnings.map((t) => ({ text: t, cls: 'warn' }))));
-    if (!hyps.length || !ev.length) {
-      wrap.append(h('div', { class: 'empty' }, !hyps.length ? tr('Add hypotheses to build the matrix.') : tr('Add evidence (here or under Quality of Information) to build the matrix.')));
-      if (hyps.length) wrap.append(quickAddEvidence());
-      return wrap;
-    }
-
     const sum = S.achSummary(hyps, ev, state.ratings);
     const score = Object.fromEntries(sum.ranking.map((r) => [r.id, r]));
     const critical = new Set(sum.critical.map((c) => c.evidenceId));
@@ -583,7 +743,7 @@
       const d = sum.diagnosticity[e.id];
       state.ratings[e.id] = state.ratings[e.id] || {};
       return h('tr', { class: critical.has(e.id) ? 'critical' : '' },
-        h('td', { class: 'ev' }, h('span', { class: 'mono small' }, `${eLabel(i)} `), e.text || h('em', { class: 'muted' }, tr('(no text)')),
+        h('td', { class: 'ev' }, removeBtn(() => removeEvidence(e), 'evidence'), h('span', { class: 'mono small' }, `${eLabel(i)} `), e.text || h('em', { class: 'muted' }, tr('(no text)')),
           critical.has(e.id) ? h('div', {}, badge(tr('conclusion depends on this'), 'bad')) : null,
           e.credibility === 'L' ? h('div', {}, badge(tr('low credibility'), 'warn')) : null),
         h('td', { class: 'num mono' }, String(S.evidenceWeight(e))),
@@ -595,7 +755,7 @@
         }));
     });
 
-    wrap.append(h('h2', {}, 'Matrix'),
+    const matrix = [notes(warnings.map((t) => ({ text: t, cls: 'warn' }))),
       h('div', { class: 'toolbar' },
         h('span', { class: 'small muted' }, tr('Rows:')),
         h('button', { type: 'button', class: ui.achRows === 'entry' ? 'primary small' : 'small', onclick: () => { ui.achRows = 'entry'; rerender(); } }, tr('as entered')),
@@ -604,8 +764,7 @@
         h('button', { type: 'button', class: ui.achCols === 'entry' ? 'primary small' : 'small', onclick: () => { ui.achCols = 'entry'; rerender(); } }, tr('as entered')),
         h('button', { type: 'button', class: ui.achCols === 'rank' ? 'primary small' : 'small', onclick: () => { ui.achCols = 'rank'; rerender(); } }, tr('most likely first'))),
       h('div', { class: 'table-wrap' }, h('table', { class: 'ach' }, h('thead', {}, head), h('tbody', {}, scoreRow, body))),
-      h('p', { class: 'small muted' }, tr('CC very consistent · C consistent · N neutral · NA not applicable · I inconsistent (1 × weight) · II very inconsistent (2 × weight). Diagnostic = spread between the most and least consistent rating in the row.')),
-      quickAddEvidence());
+      h('p', { class: 'small muted' }, tr('CC very consistent · C consistent · N neutral · NA not applicable · I inconsistent (1 × weight) · II very inconsistent (2 × weight). Diagnostic = spread between the most and least consistent rating in the row.'))];
 
     // Results
     const max = Math.max(...sum.ranking.map((r) => r.inconsistency), 1);
@@ -625,8 +784,11 @@
             h('p', { class: 'small muted' }, tr('Corroborate these first. They also show up under Key uncertainties.'))]
           : h('p', {}, tr('No single item of evidence decides the outcome on its own.')),
         sum.nonDiagnostic.length ? h('p', { class: 'small muted' }, tr`${sum.nonDiagnostic.length} item(s) are consistent with every hypothesis and do not help decide between them.`) : null));
-    wrap.append(h('h2', {}, tr('Tentative conclusions')), results);
-    return wrap;
+    return [matrix, h('h2', {}, tr('Tentative conclusions')), results];
+  }
+
+  function newHypothesis(text) {
+    if (!hasHypothesis(text)) state.hypotheses.push({ id: S.uid('h'), text: text.trim(), deception: false, missing: '' });
   }
 
   function hasHypothesis(text) {
@@ -636,7 +798,7 @@
 
   function addHypothesis(text) {
     if (!text.trim() || hasHypothesis(text)) return;
-    state.hypotheses.push({ id: S.uid('h'), text: text.trim(), deception: false, missing: '' });
+    newHypothesis(text);
     save();
     rerender();
   }
@@ -646,8 +808,8 @@
     const mhg = state.mhg;
     const gen = S.mhgPermutations(mhg);
     const used = S.MHG_COMPONENTS.some((c) => mhg.components[c].lead || mhg.components[c].alts);
-    const card = h('details', { class: 'card lav', open: used ? true : null },
-      h('summary', {}, h('strong', {}, tr('Generate hypotheses: Multiple Hypotheses Generator')),
+    const card = h('details', { class: 'card lav', open: used || !state.hypotheses.length ? true : null },
+      h('summary', {}, h('strong', {}, tr('Find more: Multiple Hypotheses Generator')),
         h('span', { class: 'small muted' }, gen.total ? tr` ${gen.total} permutations` : tr(' optional'))),
       h('p', { class: 'small muted' }, tr('Break the lead hypothesis into who, what, how, when, where and why. List plausible alternatives for each, one per line. Every combination becomes a candidate hypothesis. Score each for credibility (1-5) and send the most deserving to the ACH matrix. Components with a single value are treated as given.')));
     card.append(h('div', { class: 'table-wrap' }, h('table', {},
@@ -681,18 +843,6 @@
       h('p', { class: 'small muted' }, tr('Keep low-scoring permutations around: new information can change their credibility.'))].filter(Boolean));
     }
     return card;
-  }
-
-  function quickAddEvidence() {
-    const input = h('input', { type: 'text', placeholder: tr('Add an item of evidence and press Enter'), 'aria-label': tr('New evidence') });
-    const add = () => {
-      if (!input.value.trim()) return;
-      state.evidence.push(newEvidence(input.value.trim()));
-      save();
-      rerender();
-    };
-    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') add(); });
-    return h('div', { class: 'toolbar' }, input, h('button', { type: 'button', onclick: add }, tr('Add')));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -911,91 +1061,34 @@
       plots.map((plot, i) => [i ? matrixDownloads(plot, i) : null, matrix(plot)]));
   }
 
+  const isCase = (key) => key.startsWith('custom:');
+  /** The tab a scenario is edited in: its driver pair, or the added cases. */
+  const scenarioTab = (key) => (isCase(key) ? 'cases' : key.split('|').slice(0, 2).join('|'));
+
+  function editScenario(key) {
+    afterRender = () => {
+      const box = Array.from(document.querySelectorAll('.quad')).find((el) => el.dataset.key === key);
+      if (!box) return;
+      box.scrollIntoView({ block: 'center' });
+      box.querySelector('input[type="text"]').focus({ preventScroll: true });
+    };
+    go(pathOf('scenarios', 'write', scenarioTab(key)));
+  }
+
+  function addCase(caseType) {
+    const key = 'custom:' + S.uid('s');
+    Object.assign(scenarioAt(key), { caseType, selected: true, position: S.defaultPosition(caseType) });
+    save();
+    editScenario(key);
+  }
+
+  const caseButtons = () => h('div', { class: 'toolbar' }, Object.entries(S.CASE_TYPES).map(([type, name]) =>
+    h('button', { type: 'button', onclick: () => addCase(type) }, '+ ', name)));
+
   function renderScenarios() {
     const wrap = h('div', {});
     const matrices = S.scenarioMatrices(state.drivers, state.scenarioDrivers);
-    const placements = matrices.flatMap((m) => m.quadrants.map(({ key }) =>
-      [key, `${m.x.name} × ${m.y.name} · ${S.describeQuadrant(key, state.drivers)}`]));
-    const editors = new Map();
-    const jump = (key) => {
-      const el = editors.get(key);
-      if (el) { el.scrollIntoView({ block: 'center' }); el.querySelector('input[type="text"]').focus({ preventScroll: true }); }
-    };
-    const overview = h('div', {});
-    const ranking = h('div', {});
-    let count;
-    const refresh = () => {
-      const list = S.scenarioList(state.scenarios, state.drivers, state.scenarioDrivers);
-      const selected = list.filter((s) => s.selected);
-      overview.replaceChildren(selected.length ? scenarioChart(selected, jump)
-        : h('p', { class: 'muted' }, tr('Choose a scenario below or add a case to compare outcomes here.')));
-      ranking.replaceChildren(...(list.length ? [scenarioRanking(list)] : []));
-      if (count != null && count !== list.length) renderNav();
-      count = list.length;
-    };
-    const add = (caseType) => {
-      const key = 'custom:' + S.uid('s');
-      Object.assign(scenarioAt(key), { caseType, selected: true, position: S.defaultPosition(caseType) });
-      save(); rerender();
-      const last = Array.from(document.querySelectorAll('.custom-cases .quad')).pop();
-      last.scrollIntoView({ block: 'center' });
-      last.querySelector('input[type="text"]').focus({ preventScroll: true });
-    };
-    const editor = (key, where) => {
-      const s = scenarioAt(key);
-      const custom = key.startsWith('custom:');
-      const options = Object.entries(S.CASE_TYPES);
-      if (!custom || !s.caseType) options.unshift(['', tr('Automatic')]);
-      const positions = [tr('Top left'), tr('Top right'), tr('Bottom left'), tr('Bottom right')];
-      const reset = h('button', { type: 'button', class: 'small', hidden: !s.color, onclick: () => {
-        s.color = '';
-        picker.value = S.scenarioColor(s);
-        reset.hidden = true;
-        save(); refresh();
-      } }, tr('Reset color'));
-      const picker = h('input', { type: 'color', value: S.scenarioColor(s), oninput: (ev) => {
-        s.color = ev.target.value;
-        reset.hidden = false;
-        save(); refresh();
-      } });
-      const box = h('div', { class: 'quad' + (s.selected ? ' selected' : '') },
-        h('div', { class: 'row' },
-          h('select', { value: s.caseType || '', 'aria-label': tr('Case type'), onchange: (ev) => {
-            s.caseType = ev.target.value;
-            if (s.caseType) s.selected = true;
-            save(); rerender();
-          } }, options.map(([value, name]) => h('option', { value }, name))),
-          h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.selected, onchange: (ev) => {
-            s.selected = ev.target.checked; save(); rerender();
-          } }), tr('Selected')),
-          h('label', { class: 'row' }, picker, tr('Card color')), reset,
-          custom ? removeBtn(() => {
-            if (!window.confirm(tr('Remove this scenario? Its indicators will remain in the project.'))) return;
-            delete state.scenarios[key]; save(); rerender();
-          }, 'scenario') : null),
-        where ? h('div', { class: 'where' }, where) : null,
-        field(s, 'title', { placeholder: tr('Scenario name'), label: tr('Scenario name'), onInput: refresh }),
-        field(s, 'description', { placeholder: tr('Short description (optional)'), label: tr('Short description'),
-          maxlength: S.DESCRIPTION_LIMIT, onInput: refresh }),
-        custom ? h('label', { class: 'placement' }, tr('Matrix quadrant'),
-          h('select', { value: placements.some(([id]) => id === s.quadrant) ? s.quadrant : String(s.position), onchange: (ev) => {
-            const v = ev.target.value;
-            s.quadrant = v.includes('|') ? v : '';
-            if (!s.quadrant) s.position = Number(v);
-            save(); rerender();
-          } }, h('optgroup', { label: tr('Standalone') }, positions.map((name, i) => h('option', { value: String(i) }, name))),
-          placements.map(([value, name]) => h('option', { value }, name)))) : null,
-        field(s, 'story', { multi: true, rows: 3, placeholder: tr('How could this world plausibly come about?'), label: tr('Story'),
-          onInput: () => { if (!custom && !s.selected && !s.title) refresh(); } }),
-        h('div', { class: 'row' },
-          h('span', {}, tr('Plausibility')), choice(s, 'plausibility', [[0, '-'], ...scale5], { number: true, label: tr('Plausibility') }),
-          h('span', {}, 'Impact'), choice(s, 'impact', [[0, '-'], ...scale5], { number: true, label: 'Impact' }),
-          !s.caseType && S.isWildcard(s) ? badge('Wildcard', 'lav') : null),
-        where ? quadrantToACH(s, where) : null);
-      editors.set(key, box);
-      return box;
-    };
-
+    const cases = Object.keys(state.scenarios).filter(isCase);
     wrap.append(h('h1', {}, tr('Multiple Scenarios Generation')),
       h('p', { class: 'lede' }, tr('The future is plural. Every pair of key drivers forms a 2 × 2 futures matrix, and each quadrant is a possible world. Generating many scenarios this way makes it less likely you will be surprised by the one that happens.')),
       method(tr('How to do it'), [
@@ -1009,20 +1102,47 @@
         tr('Develop indicators for the selected scenarios.'),
       ]));
 
-    const cases = Object.keys(state.scenarios).filter((key) => key.startsWith('custom:'));
-    wrap.append(h('div', { class: 'card accent' }, overview,
-      h('div', { class: 'toolbar' }, Object.entries(S.CASE_TYPES).map(([type, name]) =>
-        h('button', { type: 'button', onclick: () => add(type) }, '+ ', name)),
-      h('button', { type: 'button', onclick: () => go('indicators') }, tr('Develop indicators →')))));
-    if (cases.length) wrap.append(h('div', { class: 'custom-cases' }, cases.map((key) => editor(key))));
+    const listNow = () => S.scenarioList(state.scenarios, state.drivers, state.scenarioDrivers);
+    const start = listNow();
+    const ids = ['drivers', 'write', 'compare'];
+    const tab = openTab('scenarios', ids, start.some((s) => s.selected) ? 'compare' : matrices.length || cases.length ? 'write' : 'drivers');
+    const pairs = [...matrices.map((m) => m.id), 'cases'];
+    const pair = openTab('scenarios/write', pairs, matrices.length ? pairs[0] : 'cases', 2);
+
+    // The counts follow while you type, without building the page again.
+    const steps = h('div', {});
+    const pairBar = h('div', {});
+    let count = null;
+    const refresh = () => {
+      const list = listNow();
+      steps.replaceChildren(tabBar(tr('Steps of the scenarios'), ['scenarios'], [
+        { id: 'drivers', step: 1, label: tr('Choose drivers'), count: state.scenarioDrivers.length },
+        { id: 'write', step: 2, label: tr('Write scenarios'), count: list.length },
+        { id: 'compare', step: 3, label: tr('Compare and select'), count: list.filter((s) => s.selected).length },
+      ], tab));
+      if (tab === 'write') {
+        const filled = (id) => list.filter((s) => scenarioTab(s.key) === id).length;
+        const no = (d) => `D${state.drivers.indexOf(d) + 1}`;
+        pairBar.replaceChildren(tabBar(tr('Driver pairs'), ['scenarios', 'write'], [
+          ...matrices.map((m) => ({ id: m.id, label: `${no(m.x)} × ${no(m.y)}`, title: `${m.x.name} × ${m.y.name}`, count: `${filled(m.id)}/4` })),
+          { id: 'cases', label: tr('Added cases'), count: filled('cases') },
+        ], pair, 'pills'));
+      }
+      if (count !== null && count !== list.length) renderNav();
+      count = list.length;
+    };
     refresh();
+    const panel = { drivers: () => scenarioDriversTab(matrices), write: () => [pairBar, scenarioWriteTab(matrices, cases, pair, pairs, refresh)], compare: () => scenarioCompareTab(start) }[tab];
+    wrap.append(steps, tabPanel(panel()));
+    return wrap;
+  }
 
+  /** Step 1: which drivers span the futures. */
+  function scenarioDriversTab(matrices) {
     if (state.drivers.length < 2) {
-      wrap.append(ranking);
-      wrap.append(h('div', { class: 'empty' }, tr('Add two key drivers to generate additional scenarios from a matrix. '), h('button', { type: 'button', onclick: () => go('drivers') }, tr('Go to Key drivers'))));
-      return wrap;
+      return [h('div', { class: 'empty' }, h('p', {}, tr('Add two key drivers to generate scenarios from a matrix, or add a best, worst or wildcard case without drivers.')),
+        h('button', { type: 'button', class: 'primary', onclick: () => go('drivers') }, tr('Go to Key drivers'))), caseButtons()];
     }
-
     const sel = new Set(state.scenarioDrivers);
     const toggle = (id) => {
       if (sel.has(id)) state.scenarioDrivers = state.scenarioDrivers.filter((x) => x !== id);
@@ -1030,36 +1150,108 @@
       save(); rerender();
     };
     const n = state.scenarioDrivers.length;
-    wrap.append(h('div', { class: 'card' }, h('h2', {}, tr('Drivers to combine')),
+    return [h('div', { class: 'card' }, h('h2', {}, tr('Drivers to combine')),
       h('div', { class: 'grid three' }, state.drivers.map((d, i) => {
         const cls = S.classifyDriver(d);
         return h('label', { class: 'check' },
-          h('input', { type: 'checkbox', checked: sel.has(d.id), onchange: () => toggle(d.id) }),
-          h('span', {}, `D${i + 1} ${d.name || tr('(unnamed)')} `, cls === 'critical' ? badge(tr('critical'), 'bad') : null));
+          h('input', { type: 'checkbox', checked: sel.has(d.id), 'aria-label': `D${i + 1} ${d.name}`, onchange: () => toggle(d.id) }),
+          h('span', {}, h('strong', {}, `D${i + 1} ${d.name || tr('(unnamed)')} `), cls === 'critical' ? badge(tr('critical'), 'bad') : null,
+            h('span', { class: 'small muted ends' }, `${d.low || tr('low')} ↔ ${d.high || tr('high')}`)));
       })),
       h('div', { class: 'toolbar' },
         h('button', { type: 'button', onclick: () => { state.scenarioDrivers = S.suggestScenarioDrivers(state.drivers); save(); rerender(); } }, tr('Use suggested drivers')),
         h('span', { class: 'small muted' }, tr`${n} driver(s) → ${S.matrixCount(n)} matrices → ${S.matrixCount(n) * 4} possible scenarios.`),
-        n > 5 ? badge(tr('That is a lot of matrices; 3 to 5 drivers is usually enough.'), 'warn') : null)));
+        n > 5 ? badge(tr('That is a lot of matrices; 3 to 5 drivers is usually enough.'), 'warn') : null)),
+    h('div', { class: 'toolbar next-step' },
+      h('button', { type: 'button', class: 'primary', disabled: !matrices.length, onclick: () => go('scenarios/write') }, tr('Next: write the scenarios →')),
+      matrices.length ? null : h('span', { class: 'small muted' }, tr('Select two or more drivers to generate the matrices.')))];
+  }
 
-    if (!matrices.length) {
-      wrap.append(ranking);
-      wrap.append(h('div', { class: 'empty' }, tr('Select two or more drivers to generate the matrices.')));
-      return wrap;
+  /** Step 2: one driver pair at a time, or the added cases. */
+  function scenarioWriteTab(matrices, cases, pair, pairs, refresh) {
+    const at = pairs.indexOf(pair);
+    const last = at === pairs.length - 1 || (at === pairs.length - 2 && !cases.length);
+    const next = last ? nextStep(tr('Next: compare the scenarios →'), 'scenarios', 'compare')
+      : nextStep(pairs[at + 1] === 'cases' ? tr('Next: added cases →') : tr('Next driver pair →'), 'scenarios', 'write', pairs[at + 1]);
+    if (pair === 'cases') {
+      return [h('p', { class: 'muted' }, tr('Scenarios that do not come from a driver pair: a best case, a worst case or a wildcard.')), caseButtons(),
+        cases.length ? h('div', { class: 'custom-cases' }, cases.map((key) => scenarioEditor(key, '', matrices, refresh))) : h('div', { class: 'empty' }, tr('No added cases yet.')), next];
     }
-    const dName = (d) => `D${state.drivers.indexOf(d) + 1} ${d.name}`;
-    for (const mtx of matrices) {
-      const grid = h('div', { class: 'matrix' },
-        h('div', { class: 'y-axis' }, h('span', {}, mtx.y.low || tr('low')), h('strong', {}, mtx.y.name), h('span', {}, mtx.y.high || tr('high'))),
-        mtx.quadrants.map((q) => {
-          return editor(q.key, (mtx.x[q.xEnd] || tr(q.xEnd)) + ' + ' + (mtx.y[q.yEnd] || tr(q.yEnd)));
-        }),
-        h('div', { class: 'x-axis' }, h('span', {}, `← ${mtx.x.low || tr('low')}`), h('strong', {}, mtx.x.name), h('span', {}, `${mtx.x.high || tr('high')} →`)));
-      wrap.append(h('div', { class: 'card' }, h('h2', {}, `${dName(mtx.x)} × ${dName(mtx.y)}`), grid));
-    }
+    const mtx = matrices[at];
+    const end = (d, side) => d[side] || tr(side);
+    return [h('div', { class: 'card' }, h('h2', {}, `D${state.drivers.indexOf(mtx.x) + 1} ${mtx.x.name} × D${state.drivers.indexOf(mtx.y) + 1} ${mtx.y.name}`),
+      h('div', { class: 'matrix' },
+        h('div', { class: 'y-axis' }, h('span', {}, end(mtx.y, 'low')), h('strong', {}, mtx.y.name), h('span', {}, end(mtx.y, 'high'))),
+        mtx.quadrants.map((q) => scenarioEditor(q.key, `${end(mtx.x, q.xEnd)} + ${end(mtx.y, q.yEnd)}`, matrices, refresh)),
+        h('div', { class: 'x-axis' }, h('span', {}, `← ${end(mtx.x, 'low')}`), h('strong', {}, mtx.x.name), h('span', {}, `${end(mtx.x, 'high')} →`)))), next];
+  }
 
-    wrap.append(ranking);
-    return wrap;
+  /** Step 3: the selected scenarios side by side, and the ranking to select from. */
+  function scenarioCompareTab(list) {
+    const selected = list.filter((s) => s.selected);
+    return [h('div', { class: 'card accent' },
+      selected.length ? scenarioChart(selected, editScenario)
+        : h('p', { class: 'muted' }, tr('Nothing to compare yet. Write a scenario first, then tick it in the ranking below.')),
+      selected.length ? null : h('button', { type: 'button', class: 'primary', onclick: () => go('scenarios/write') }, tr('Write scenarios')), caseButtons()),
+    list.length ? scenarioRanking(list) : null,
+    h('div', { class: 'toolbar next-step' },
+      h('button', { type: 'button', class: 'primary', disabled: selected.length < 2, onclick: () => go('indicators/list') }, tr('Next: develop indicators →')),
+      h('button', { type: 'button', disabled: selected.length < 2, onclick: () => { state.indicatorFrame = 'scenarios'; save(); go('indicators/movement'); } }, tr('See how the indicators move them')))];
+  }
+
+  function scenarioEditor(key, where, matrices, refresh) {
+    const s = scenarioAt(key);
+    const custom = isCase(key);
+    const placements = matrices.flatMap((m) => m.quadrants.map((q) =>
+      [q.key, `${m.x.name} × ${m.y.name} · ${S.describeQuadrant(q.key, state.drivers)}`]));
+    const options = Object.entries(S.CASE_TYPES);
+    if (!custom || !s.caseType) options.unshift(['', tr('Automatic')]);
+    const positions = [tr('Top left'), tr('Top right'), tr('Bottom left'), tr('Bottom right')];
+    const reset = h('button', { type: 'button', class: 'small', hidden: !s.color, onclick: () => {
+      s.color = '';
+      picker.value = S.scenarioColor(s);
+      reset.hidden = true;
+      save();
+    } }, tr('Reset color'));
+    const picker = h('input', { type: 'color', value: S.scenarioColor(s), oninput: (ev) => {
+      s.color = ev.target.value;
+      reset.hidden = false;
+      save();
+    } });
+    return h('div', { class: 'quad' + (s.selected ? ' selected' : ''), 'data-key': key },
+      h('div', { class: 'row' },
+        h('select', { value: s.caseType || '', 'aria-label': tr('Case type'), onchange: (ev) => {
+          s.caseType = ev.target.value;
+          if (s.caseType) s.selected = true;
+          save(); rerender();
+        } }, options.map(([value, name]) => h('option', { value }, name))),
+        h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.selected, 'aria-label': tr('Selected'), onchange: (ev) => {
+          s.selected = ev.target.checked; save(); rerender();
+        } }), tr('Selected')),
+        h('label', { class: 'row' }, picker, tr('Card color')), reset,
+        custom ? removeBtn(() => {
+          delete state.scenarios[key];
+          save(); rerender();
+          offerUndo(tr`Removed the scenario ${S.truncate(s.title, 60) || tr('Untitled scenario')}`, () => { state.scenarios[key] = s; });
+        }, 'scenario') : null),
+      where ? h('div', { class: 'where' }, where) : null,
+      field(s, 'title', { placeholder: tr('Scenario name'), label: tr('Scenario name'), onInput: refresh }),
+      field(s, 'description', { placeholder: tr('Short description (optional)'), label: tr('Short description'),
+        maxlength: S.DESCRIPTION_LIMIT, onInput: refresh }),
+      custom ? h('label', { class: 'placement' }, tr('Matrix quadrant'),
+        h('select', { value: placements.some(([id]) => id === s.quadrant) ? s.quadrant : String(s.position), onchange: (ev) => {
+          const v = ev.target.value;
+          s.quadrant = v.includes('|') ? v : '';
+          if (!s.quadrant) s.position = Number(v);
+          save(); rerender();
+        } }, h('optgroup', { label: tr('Standalone') }, positions.map((name, i) => h('option', { value: String(i) }, name))),
+        placements.map(([value, name]) => h('option', { value }, name)))) : null,
+      field(s, 'story', { multi: true, rows: 4, placeholder: tr('How could this world plausibly come about?'), label: tr('Story'), onInput: refresh }),
+      h('div', { class: 'row' },
+        h('span', {}, tr('Plausibility')), choice(s, 'plausibility', [[0, '-'], ...scale5], { number: true, label: tr('Plausibility') }),
+        h('span', {}, 'Impact'), choice(s, 'impact', [[0, '-'], ...scale5], { number: true, label: 'Impact' }),
+        !s.caseType && S.isWildcard(s) ? badge('Wildcard', 'lav') : null),
+      where ? quadrantToACH(s, where) : null);
   }
 
   function scenarioRanking(list) {
@@ -1068,13 +1260,12 @@
         h('div', { class: 'table-wrap' }, h('table', {},
           h('thead', {}, h('tr', {}, ['Scenario', tr('World'), 'P', 'I', tr('Attention'), ''].map((t) => h('th', {}, t)))),
           h('tbody', {}, list.map((x) => h('tr', {},
-            h('td', {}, x.name, ' ', x.selected ? badge(tr('selected'), 'teal') : null, ' ', x.caseLabel && x.name !== x.caseLabel ? badge(x.caseLabel, 'lav') : null),
+            h('td', {}, h('button', { type: 'button', class: 'scenario-jump', title: tr('Edit this scenario'), onclick: () => editScenario(x.key) }, x.name), ' ', x.selected ? badge(tr('selected'), 'teal') : null, ' ', x.caseLabel && x.name !== x.caseLabel ? badge(x.caseLabel, 'lav') : null),
             h('td', { class: 'small' }, x.axes),
             h('td', { class: 'num' }, String(x.plausibility || '-')),
             h('td', { class: 'num' }, String(x.impact || '-')),
             h('td', { class: 'num mono' }, String(x.attention)),
-            h('td', {}, h('input', { type: 'checkbox', checked: x.selected, 'aria-label': tr('Selected'), onchange: (ev) => { state.scenarios[x.key].selected = ev.target.checked; save(); rerender(); } }))))))),
-        h('div', { class: 'toolbar' }, h('button', { type: 'button', class: 'primary', onclick: () => go('indicators') }, tr('Develop indicators for the selected scenarios →'))));
+            h('td', {}, h('input', { type: 'checkbox', checked: x.selected, 'aria-label': tr('Selected'), onchange: (ev) => { state.scenarios[x.key].selected = ev.target.checked; save(); rerender(); } }))))))));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1108,13 +1299,20 @@
     const label = (id) => frame.find((f) => f.id === id)?.label;
     const inFrame = state.indicators.filter((i) => ids.includes(i.home));
     const orphans = state.indicators.length - inFrame.length;
+    const tabs = [
+      { id: 'list', step: 1, label: tr('List and rate'), count: inFrame.length },
+      { id: 'movement', step: 2, label: tr('Movement'), count: inFrame.filter((i) => i.status !== 'none').length },
+    ];
+    const tab = openTab('indicators', ['list', 'movement'], 'list');
+    wrap.append(tabBar(tr('Steps of the indicators'), ['indicators'], tabs, tab));
+    if (tab === 'movement') {
+      wrap.append(tabPanel(movementTab(ids)));
+      return wrap;
+    }
+    const panel = tabPanel();
+    wrap.append(panel);
 
-    const mom = S.indicatorMomentum(state.indicators, ids);
-    const maxMom = Math.max(...ids.map((id) => mom[id].score), 1);
-    wrap.append(h('div', { class: 'card accent' }, h('h2', {}, tr('Which way are things moving?')),
-      h('p', { class: 'small muted' }, tr('Observed (1) and emerging (0.5) indicators, weighted by how diagnostic they are.')),
-      h('div', { class: 'bars' }, frame.map((f) => bar(S.truncate(f.label, 50), mom[f.id].score, maxMom, '', tr`${mom[f.id].observed} obs · ${mom[f.id].emerging} emerging / ${mom[f.id].total}`)))));
-
+    const code = (ind) => `I${state.indicators.indexOf(ind) + 1}`;
     let list = inFrame.map((ind) => ({ ind, v: S.validateIndicator(ind, ids) }));
     if (ui.indSort) list = list.sort((a, b) => b.v.ratio - a.v.ratio);
     const likOpts = [['', '·'], ...Object.keys(S.LIKELIHOOD).map((k) => [k, k])];
@@ -1122,6 +1320,7 @@
       ind.ratings = ind.ratings || {};
       ind.criteria = ind.criteria || {};
       return h('tr', {},
+        h('td', { class: 'mono with-x' }, code(ind), removeBtn(() => removeItem('indicators', ind, tr`Removed ${code(ind)}: ${S.truncate(ind.text, 60) || tr('(no text)')}`), 'indicator')),
         h('td', {}, field(ind, 'text', { multi: true, placeholder: tr('Observable event or condition') })),
         h('td', {}, choice(ind, 'home', frame.map((f) => [f.id, S.truncate(f.label, 40)]), { label: tr('Home scenario') })),
         frame.map((f) => h('td', { class: 'num' }, f.id === ind.home
@@ -1138,13 +1337,12 @@
             onclick: () => { ind.criteria[k] = val === undefined ? true : val === true ? false : undefined; if (ind.criteria[k] === undefined) delete ind.criteria[k]; save(); rerender(); },
           }, CRITERIA_SHORT[k]);
         }))),
-        h('td', {}, choice(ind, 'status', S.INDICATOR_STATUS, { label: 'Status' })),
-        h('td', {}, removeBtn(() => { state.indicators = state.indicators.filter((x) => x !== ind); save(); rerender(); }, 'indicator')));
+        h('td', {}, statusSelect(ind), sinceField(ind, rerender)));
     });
-    wrap.append(h('div', { class: 'toolbar' },
+    panel.append(h('div', { class: 'toolbar' },
       h('button', { type: 'button', class: ui.indSort ? 'primary small' : 'small', onclick: () => { ui.indSort = !ui.indSort; rerender(); } }, ui.indSort ? tr('Sorted by diagnostic score') : tr('Sort by diagnostic score'))),
     h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Indicator'), h('th', {}, tr('Points to')), frame.map((f) => h('th', { class: 'num', title: f.label }, S.truncate(f.label, 22))), h('th', {}, 'Score'), h('th', {}, tr('Diagnostic')), h('th', { title: tr('Observable, Valid, Reliable, Stable, Unique') }, 'Criteria'), h('th', {}, 'Status'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Indicator'), h('th', {}, tr('Points to')), frame.map((f) => h('th', { class: 'num', title: f.label }, S.truncate(f.label, 22))), h('th', {}, 'Score'), h('th', {}, tr('Diagnostic')), h('th', { title: tr('Observable, Valid, Reliable, Stable, Unique') }, 'Criteria'), h('th', {}, 'Status'))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: frame.length + 7, class: 'muted' }, tr('No indicators yet.')))))),
     h('p', { class: 'small muted' }, tr('HL highly likely · L likely · C could appear · U unlikely · HU highly unlikely. Criteria: click O V R S U to mark met (green) or failed (red).')),
     h('div', { class: 'toolbar' }, frame.map((f) => h('button', {
@@ -1155,7 +1353,7 @@
 
     const weak = list.filter(({ v }) => v.label === tr('Non-diagnostic') || v.label === tr('Low') || v.failed.length);
     if (weak.length) {
-      wrap.append(h('div', { class: 'card sand' }, h('h2', {}, tr('Rewrite or drop')),
+      panel.append(h('div', { class: 'card sand' }, h('h2', {}, tr('Rewrite or drop')),
         notes(weak.map(({ ind, v }) => ({
           cls: 'warn',
           text: `${S.truncate(ind.text, 80) || tr('(empty)')} (${label(ind.home)}): ${[
@@ -1164,7 +1362,304 @@
           ].filter(Boolean).join('; ')}`,
         })))));
     }
+    panel.append(nextStep(tr('Next: see what moves →'), 'indicators', 'movement'));
     return wrap;
+  }
+
+  const today = () => {
+    const d = new Date();
+    return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+  };
+  const showDay = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(lang.value === 'nl' ? 'nl-NL' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+  function statusSelect(ind) {
+    return h('select', { value: ind.status || 'none', 'aria-label': 'Status', onchange: (ev) => {
+      S.setIndicatorStatus(ind, ev.target.value, today());
+      save(); rerender();
+    } }, Object.entries(S.INDICATOR_STATUS).map(([v, name]) => h('option', { value: v }, name)));
+  }
+
+  /** The day the current status began. Reporting often comes in later than the event. */
+  function sinceField(ind, done) {
+    const log = S.indicatorLog(ind);
+    if (!log.length && (ind.status || 'none') === 'none') return null;
+    return h('input', { type: 'date', class: 'since', value: log.length ? log[log.length - 1].date : '', 'aria-label': tr('Since'), title: tr('Since when?'), onchange: (ev) => {
+      if (!ev.target.value) return;
+      ind.log = log.slice(0, -1);
+      S.setIndicatorStatus(ind, ind.status, ev.target.value);
+      save(); done();
+    } });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Movement: what the indicators do to the scenarios
+  // -------------------------------------------------------------------------------------------
+  /** Codes and colors of the scenarios or hypotheses, the same as everywhere else in the app. */
+  function movementFrame() {
+    if (state.indicatorFrame === 'hypotheses') {
+      return state.hypotheses.map((x, i) => ({ id: x.id, code: hLabel(i), label: x.text || tr`Hypothesis ${i + 1}`, color: i < 8 ? `var(--mv-${i + 1})` : 'var(--muted)' }));
+    }
+    return S.scenarioOverview(state).map((s) => ({ id: s.key, code: s.code, label: s.name, color: S.scenarioColor(s), plausibility: s.plausibility }));
+  }
+
+  const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(2);
+
+  /** The figure: one track per scenario. It is built once; paint() only moves things, so changes are visible as movement. */
+  function movementFigure(frame, onPick) {
+    const ids = frame.map((f) => f.id);
+    const segments = [];
+    const rows = frame.map((f) => {
+      const track = h('div', { class: 'mv-track' }, h('div', { class: 'mv-zero' }));
+      const mark = h('div', { class: 'mv-mark' }, f.code);
+      const net = h('span', { class: 'mv-net mono' });
+      for (const ind of state.indicators.filter((i) => ids.includes(i.home))) {
+        const el = h('div', { class: 'mv-seg', onclick: onPick ? () => onPick(ind.id) : null }, h('span', {}));
+        segments.push({ el, id: ind.id, scenario: f.id });
+        track.append(el);
+      }
+      track.append(mark);
+      const row = h('div', { class: 'mv-row' }, h('div', { class: 'mv-name' }, h('b', { class: 'case-tag' }, f.code), h('span', {}, S.truncate(f.label, 90))), track, net);
+      row.style.setProperty('--accent', f.color);
+      return { f, row, mark, net };
+    });
+    const el = h('div', { class: 'moves', role: 'img' },
+      h('div', { class: 'mv-axis', 'aria-hidden': 'true' }, h('span', {}, tr('← points away')), h('span', {}, tr('start')), h('span', {}, tr('points towards →'))),
+      rows.map((r) => r.row));
+    const paint = (move) => {
+      const pct = (n) => (move.scale ? (n / move.scale) * 50 : 0);
+      const byId = new Map(move.items.map((i) => [i.id, i]));
+      const stack = Object.fromEntries(ids.map((id) => [id, { toward: 0, away: 0 }]));
+      for (const seg of segments) {
+        const item = byId.get(seg.id);
+        const push = item?.push[seg.scenario] || 0;
+        const away = (item?.full[seg.scenario] || 0) < 0;
+        const at = stack[seg.scenario];
+        const width = pct(Math.abs(push));
+        seg.el.style.left = `${away ? 50 - pct(at.away) - width : 50 + pct(at.toward)}%`;
+        seg.el.style.width = `${width}%`;
+        at[away ? 'away' : 'toward'] += Math.abs(push);
+        seg.el.className = `mv-seg${away ? ' away' : ''}${item?.status === 'emerging' ? ' emerging' : ''}${push ? '' : ' nil'}`;
+        seg.el.firstChild.textContent = width >= 4 ? item.code : '';
+        seg.el.title = push ? `${item.code} ${item.text} (${S.INDICATOR_STATUS[item.status]}): ${signed(push)}` : '';
+        seg.el.dataset.id = seg.id;
+      }
+      for (const { f, mark, net } of rows) {
+        const t = move.totals[f.id];
+        mark.style.left = `${50 + pct(t.net)}%`;
+        net.textContent = t.net > 0 ? `▲ ${signed(t.net)}` : t.net < 0 ? `▼ ${signed(t.net)}` : '0';
+      }
+      el.setAttribute('aria-label', frame.map((f) => `${f.code} ${f.label}: ${signed(move.totals[f.id].net) || 0}`).join('; '));
+    };
+    const highlight = (id) => {
+      el.classList.toggle('picking', Boolean(id));
+      for (const seg of segments) seg.el.classList.toggle('picked', seg.id === id);
+    };
+    return { el, paint, highlight };
+  }
+
+  function movementNotes(frame, move) {
+    const name = (id) => { const f = frame.find((y) => y.id === id); return `${f.code} ${S.truncate(f.label, 60)}`; };
+    const out = [];
+    if (move.leaders.length === 1) out.push({ cls: 'good', text: tr`The indicators point most towards ${name(move.leaders[0])}.` });
+    else if (move.leaders.length > 1) out.push({ text: tr`The indicators do not separate these yet: ${move.leaders.map(name).join(' · ')}.` });
+    else out.push({ text: tr('Nothing moves yet. Set an indicator to emerging or observed.') });
+    if (move.unrated.length) out.push({ cls: 'warn', text: tr`${move.unrated.map((i) => i.code).join(', ')}: seen, but not rated in the other scenarios, so nothing moves. Rate them under List and rate.` });
+    const lead = move.leaders.length === 1 ? frame.find((f) => f.id === move.leaders[0]) : null;
+    const top = Math.max(...frame.map((f) => f.plausibility || 0));
+    if (lead && lead.plausibility && lead.plausibility < top) {
+      out.push({ cls: 'warn', text: tr`You rated the plausibility of ${name(lead.id)} at ${lead.plausibility}, lower than another scenario. Does that still hold?` });
+    }
+    if (move.next) out.push({ text: tr`Watch for ${move.next.code} next, it separates the scenarios best: ${S.truncate(move.next.text, 110) || tr('(no text)')}` });
+    return notes(out);
+  }
+
+  function movementTab(ids) {
+    const frame = movementFrame();
+    const mine = state.indicators.filter((i) => ids.includes(i.home));
+    if (!mine.length) {
+      return h('div', { class: 'empty' }, h('p', {}, tr('Add indicators first. Then set them to emerging or observed to see what they do.')),
+        h('button', { type: 'button', class: 'primary', onclick: () => go('indicators/list') }, tr('List and rate')));
+    }
+    let picked = '';
+    let at = null; // index in days; null is now
+    let days = [];
+    let playing = null;
+    const code = (ind) => `I${state.indicators.indexOf(ind) + 1}`;
+    const figure = movementFigure(frame, (id) => pick(picked === id ? '' : id));
+    const reading = h('div', {});
+    const info = h('p', { class: 'mv-info small muted' });
+    const controls = h('div', { class: 'mv-controls' });
+    const time = h('div', { class: 'mv-time' });
+    const history = h('div', {});
+    const numbers = h('details', { class: 'method' });
+
+    const dayShown = () => (at === null ? undefined : at < 0 ? '0000-01-01' : days[at]);
+    const compute = (day) => S.indicatorMovement(state.indicators, ids, day);
+    const describe = () => {
+      const move = compute(dayShown());
+      const item = move.items.find((i) => i.id === picked);
+      info.textContent = !item ? tr('Point at an indicator to see what it does to each scenario.')
+        : `${item.code} (${S.INDICATOR_STATUS[item.status]}): ${frame.filter((f) => item.full[f.id] !== undefined).map((f) => `${f.code} ${signed(item.push[f.id]) || '0'}`).join(' · ')}`;
+    };
+    const mark = (id) => {
+      figure.highlight(id);
+      for (const row of controls.querySelectorAll('.mv-ind')) row.classList.toggle('on', row.dataset.id === id);
+    };
+    function pick(id) { picked = id; mark(id); describe(); }
+
+    const paint = () => {
+      const move = compute(dayShown());
+      figure.paint(move);
+      reading.replaceChildren(movementNotes(frame, move));
+      describe();
+      for (const row of controls.querySelectorAll('.mv-ind')) {
+        const item = move.items.find((i) => i.id === row.dataset.id);
+        for (const b of row.querySelectorAll('.seg button')) {
+          b.setAttribute('aria-pressed', String(b.dataset.status === item.status));
+          b.disabled = at !== null;
+        }
+        const since = row.querySelector('.since');
+        if (since) since.disabled = at !== null;
+      }
+    };
+    const changed = () => { save(); renderNav(); at = null; stop(); buildControls(); buildTime(); buildNumbers(); paint(); mark(picked); };
+
+    function buildControls() {
+      const had = document.activeElement?.dataset?.key;
+      controls.replaceChildren(...mine.map((ind) => {
+        const home = frame.find((f) => f.id === ind.home);
+        const row = h('div', { class: 'mv-ind', 'data-id': ind.id,
+          onmouseenter: () => mark(ind.id), onmouseleave: () => mark(picked), onfocusin: () => pick(ind.id) },
+        h('b', { class: 'case-tag' }, code(ind)),
+        h('div', {}, ind.text || h('em', { class: 'muted' }, tr('(no text)')), h('span', { class: 'small muted' }, ` → ${home.code}`)),
+        h('span', { class: 'seg', role: 'group', 'aria-label': `Status ${code(ind)}` }, Object.entries(S.INDICATOR_STATUS).map(([v, label]) => h('button', {
+          type: 'button', class: { none: 'unknown', emerging: 'warm', observed: 'seen' }[v], 'data-status': v, 'data-key': `${ind.id}/${v}`,
+          onclick: () => { S.setIndicatorStatus(ind, v, today()); changed(); },
+        }, label))),
+        sinceField(ind, changed));
+        row.style.setProperty('--accent', home.color);
+        return row;
+      }));
+      if (had) Array.from(controls.querySelectorAll('button')).find((b) => b.dataset.key === had)?.focus({ preventScroll: true });
+    }
+
+    function stop() { clearInterval(playing); playing = null; }
+    function buildTime() {
+      days = S.indicatorDays(state.indicators, ids);
+      history.replaceChildren(days.length > 1 ? movementHistory(frame, days, compute, (i) => { stop(); setDay(i); }) : '');
+      if (days.length < 2) { time.replaceChildren(); return; }
+      const max = days.length - 1;
+      const out = h('output', { class: 'mono small' });
+      const slider = h('input', { type: 'range', min: -1, max, step: 1, value: max, 'aria-label': tr('Day shown'), oninput: (ev) => { stop(); setDay(Number(ev.target.value)); } });
+      const play = h('button', { type: 'button', class: 'small', onclick: () => {
+        if (playing) { stop(); setDay(Number(slider.value)); return; }
+        setDay(-1);
+        playing = setInterval(() => {
+          if (!figure.el.isConnected) { stop(); return; }
+          const i = Number(slider.value) + 1;
+          if (i >= max) stop();
+          setDay(i);
+        }, 1100);
+        play.textContent = tr('Stop');
+      } }, tr('Play'));
+      time.replaceChildren(play, slider, out);
+      time.update = () => {
+        const i = at === null ? max : at;
+        slider.value = i;
+        out.textContent = i < 0 ? tr('Before the first change') : i === max ? tr`${showDay(days[i])} (now)` : showDay(days[i]);
+        slider.setAttribute('aria-valuetext', out.textContent);
+        play.textContent = playing ? tr('Stop') : tr('Play');
+        history.querySelector('.mv-chart')?.update(i);
+      };
+      time.update();
+    }
+    function setDay(i) {
+      at = i >= days.length - 1 ? null : i;
+      paint();
+      time.update();
+    }
+
+    function buildNumbers() {
+      const move = compute();
+      const open = numbers.open;
+      numbers.replaceChildren(h('summary', {}, tr('Show the numbers')),
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Indicator'), h('th', {}, 'Status'), frame.map((f) => h('th', { class: 'num', title: f.label }, f.code)))),
+          h('tbody', {}, move.items.map((i) => h('tr', {}, h('td', {}, h('span', { class: 'mono small' }, `${i.code} `), S.truncate(i.text, 90)), h('td', {}, S.INDICATOR_STATUS[i.status]),
+            frame.map((f) => h('td', { class: 'num mono' }, i.full[f.id] === undefined ? '·' : signed(i.push[f.id]))))),
+          h('tr', { class: 'score' }, h('td', {}, h('strong', {}, tr('Total'))), h('td', {}), frame.map((f) => h('td', { class: 'num mono' }, h('strong', {}, signed(move.totals[f.id].net))))))),
+        h('p', { class: 'small muted' }, tr('Push = how expected the indicator is here (HL 1, L 0.75, C 0.5, U 0.25, HU 0) minus its average over the rated scenarios. Observed counts in full, emerging for half. An indicator that is expected everywhere moves nothing.'))));
+      numbers.open = open;
+    }
+
+    buildControls();
+    buildTime();
+    buildNumbers();
+    paint();
+    return [h('div', { class: 'card accent' },
+      h('h2', {}, state.indicatorFrame === 'hypotheses' ? tr('How the indicators move the hypotheses') : tr('How the indicators move the scenarios')),
+      h('p', { class: 'small muted' }, tr('Each block is an indicator you have seen. It pushes towards the worlds where you expect it and away from the others. The round marker is the sum. This is a direction, not a probability.')),
+      figure.el, time, info, reading),
+    h('div', { class: 'card' }, h('h2', {}, tr('Set the status and see what moves')), controls),
+    history, numbers];
+  }
+
+  /** The same totals over time, as steps: they only change on a day when something was seen. */
+  function movementHistory(frame, days, compute, onDay) {
+    const W = 760; const H = 230; const L = 44; const R = 150; const T = 14; const B = 34;
+    const ms = days.map((d) => Date.parse(`${d}T00:00:00Z`));
+    const pad = Math.max((ms[ms.length - 1] - ms[0]) * 0.08, 864e5);
+    const from = ms[0] - pad; const to = ms[ms.length - 1] + pad;
+    const X = (t) => L + ((t - from) / (to - from)) * (W - L - R);
+    const moves = days.map((d) => compute(d));
+    const start = compute('0000-01-01');
+    const top = Math.max(0.1, ...moves.concat(start).flatMap((m) => frame.map((f) => Math.abs(m.totals[f.id].net)))) * 1.1;
+    const Y = (v) => T + ((top - v) / (2 * top)) * (H - T - B);
+    const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mv-chart', role: 'img', 'aria-label': tr('Movement of each scenario over time') });
+    for (const v of [top / 1.1, 0, -top / 1.1]) {
+      svg.append(h('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: v ? 'grid-line' : 'zero-line' }), h('text', { x: L - 6, y: Y(v) + 4, 'text-anchor': 'end' }, v ? signed(v) : '0'));
+    }
+    const cursor = h('line', { y1: T, y2: H - B, class: 'mv-cursor' });
+    svg.append(cursor);
+    const used = new Map();
+    const ends = frame.map((f) => {
+      const n = used.get(f.color) || 0; // scenarios can share a color, so the next one gets dashes
+      used.set(f.color, n + 1);
+      let y = Y(start.totals[f.id].net);
+      let d = `M${L},${y}`;
+      moves.forEach((m, i) => { d += `H${X(ms[i]).toFixed(1)}`; y = Y(m.totals[f.id].net); d += `V${y.toFixed(1)}`; });
+      const line = h('path', { d: `${d}H${W - R}`, class: 'mv-line', 'stroke-dasharray': [null, '6 4', '2 4', '10 4 2 4'][n % 4] });
+      line.style.stroke = f.color;
+      svg.append(line);
+      return { f, y, at: y };
+    });
+    // labels at the end of each line, moved apart where they would overlap
+    ends.sort((a, b) => a.y - b.y);
+    ends.forEach((e, i) => { if (i) e.at = Math.max(e.at, ends[i - 1].at + 15); });
+    const over = ends[ends.length - 1].at - (H - B + 8);
+    if (over > 0) ends.forEach((e) => { e.at -= over; });
+    for (let i = ends.length - 2; i >= 0; i -= 1) ends[i].at = Math.min(ends[i].at, ends[i + 1].at - 15);
+    for (const { f, y, at } of ends) {
+      const dot = h('circle', { cx: W - R + 8, cy: at, r: 4 });
+      dot.style.fill = f.color;
+      const lead = h('line', { x1: W - R, x2: W - R + 5, y1: y, y2: at, class: 'grid-line' });
+      svg.append(lead, dot, h('text', { x: W - R + 16, y: at + 4, class: 'mv-end' }, h('title', {}, f.label), S.truncate(`${f.code} ${f.label}`, 21)));
+    }
+    let lastX = -Infinity;
+    days.forEach((d, i) => {
+      const x = X(ms[i]);
+      if (x - lastX > 74) { svg.append(h('text', { x, y: H - 12, 'text-anchor': 'middle' }, showDay(d))); lastX = x; }
+      const before = i ? moves[i - 1] : start;
+      const news = moves[i].items.filter((it, k) => it.status !== before.items[k].status).map((it) => `${it.code} ${it.text}: ${S.INDICATOR_STATUS[it.status]}`);
+      const left = i ? (X(ms[i - 1]) + x) / 2 : L;
+      const right = i < days.length - 1 ? (x + X(ms[i + 1])) / 2 : W - R;
+      svg.append(h('line', { x1: x, x2: x, y1: H - B, y2: H - B + 5, class: 'zero-line' }),
+        h('rect', { x: left, y: T, width: Math.max(0, right - left), height: H - T - B + 10, class: 'mv-day', onclick: () => onDay(i) },
+          h('title', {}, [showDay(d), ...news, ...frame.map((f) => `${f.code} ${signed(moves[i].totals[f.id].net)}`)].join('\n'))));
+    });
+    svg.update = (i) => { const x = i < 0 ? L : X(ms[i]); cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); };
+    return h('div', { class: 'card' }, h('h2', {}, tr('Over time')),
+      h('p', { class: 'small muted' }, tr('Click a day to see the figure above as it was then.')), h('div', { class: 'mv-scroll' }, svg));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1273,14 +1768,122 @@
         tr('Finish with So what?: why does this matter to the client, and what should they do or watch?'),
         tr('Questions you cannot answer yet become starting points for Starbursting and for collection.'),
       ]));
-    wrap.append(h('div', { class: 'grid two' }, S.CIRCLE_POINTS.map(([k, label, hint]) =>
-      h('div', { class: `card${k === 'sowhat' ? ' accent' : ''}` }, h('h2', {}, label),
-        labelled(hint, field(state.circleboard, k, { multi: true, rows: 3, placeholder: label, label }))))));
-    const empty = S.CIRCLE_POINTS.filter(([k]) => !String(state.circleboard[k]).trim()).map(([, l]) => l);
-    if (empty.length && empty.length < S.CIRCLE_POINTS.length) {
-      wrap.append(h('div', { class: 'card' }, h('p', {}, tr`Still open: ${empty.join(' ')}`)));
-    }
+    const tab = openTab('circleboard', ['board', 'all'], 'board');
+    wrap.append(tabBar('Circleboarding', ['circleboard'], [
+      { id: 'board', label: tr('One question at a time') },
+      { id: 'all', label: tr('All answers') },
+    ], tab), tabPanel(tab === 'board' ? circleBoardTab() : circleAllTab()));
     return wrap;
+  }
+
+  function circleAllTab() {
+    const empty = S.CIRCLE_POINTS.filter(([k]) => !String(state.circleboard[k]).trim()).map(([, l]) => l);
+    return [h('p', { class: 'muted' }, tr('One point per line. End a line with a question mark when you do not know the answer yet.')),
+      h('div', { class: 'grid two' }, S.CIRCLE_POINTS.map(([k, label, hint]) =>
+        h('div', { class: `card${k === 'sowhat' ? ' accent' : ''}` }, h('h2', {}, label),
+          labelled(hint, field(state.circleboard, k, { multi: true, rows: 4, placeholder: label, label }))))),
+      empty.length && empty.length < S.CIRCLE_POINTS.length ? h('div', { class: 'card' }, h('p', {}, tr`Still open: ${empty.join(' ')}`)) : null];
+  }
+
+  /** The circle to the left, the question you picked to the right. So what? sits in the middle, because the other six lead to it. */
+  function circleBoardTab() {
+    const keys = S.CIRCLE_POINTS.map(([k]) => k);
+    const k = keys.includes(ui.circle) ? ui.circle : 'who';
+    const [, label, hint] = S.CIRCLE_POINTS[keys.indexOf(k)];
+    const open = (key) => {
+      ui.circle = key;
+      rerender();
+      // Ready to type, except on a touch screen where that would open the keyboard over the circle.
+      if (!window.matchMedia('(pointer: coarse)').matches) $('#add-answer')?.focus({ preventScroll: true });
+    };
+    const all = Object.fromEntries(keys.map((key) => [key, S.circlePoints(state.circleboard[key])]));
+    const answered = keys.filter((key) => all[key].some((p) => !p.open)).length;
+    const questions = keys.reduce((n, key) => n + all[key].filter((p) => p.open).length, 0);
+    const at = keys.indexOf(k);
+    const step = (to, text) => h('button', { type: 'button', class: to > at ? 'primary' : '', onclick: () => open(keys[to]) }, text);
+    return h('div', { class: 'cb' },
+      h('div', { class: 'cb-left' }, circleWheel(all, k, open),
+        h('p', { class: 'small muted' }, tr`${answered} of ${keys.length} answered · open questions: ${questions}`)),
+      h('div', { class: 'card accent cb-edit' },
+        h('h2', {}, label), h('p', { class: 'muted' }, hint),
+        circlePointsEditor(k),
+        quickAdd('add-answer', tr('An answer, or a question ending in ?'), (text) => {
+          state.circleboard[k] = [...S.circlePoints(state.circleboard[k]).map((p) => p.text), text].join('\n');
+        }),
+        h('div', { class: 'toolbar next-step' },
+          at > 0 ? step(at - 1, `← ${S.CIRCLE_POINTS[at - 1][1]}`) : null,
+          at < keys.length - 1 ? step(at + 1, `${S.CIRCLE_POINTS[at + 1][1]} →`)
+            : h('button', { type: 'button', class: 'primary', onclick: () => go('circleboard/all') }, tr('See all answers →')))));
+  }
+
+  function circlePointsEditor(k) {
+    const texts = S.circlePoints(state.circleboard[k]).map((p) => p.text);
+    const write = () => { state.circleboard[k] = texts.map((t) => t.trim()).filter(Boolean).join('\n'); };
+    if (!texts.length) return h('p', { class: 'muted cb-none' }, tr('Nothing here yet. Not knowing is an answer too: write it down as a question.'));
+    const same = (list, text) => list.some((x) => String(x.text || '').trim().toLowerCase() === text.trim().toLowerCase());
+    const send = (list, text, done, button, title, item) => (same(list, text) ? badge(done, 'good')
+      : h('button', { type: 'button', class: 'small', title, onclick: () => { list.push(item()); save(); rerender(); } }, button));
+    /** An answer can go to the evidence, an open question to the questions or gaps, and So what? to the judgments. */
+    const nextPlace = (text, isOpen) => {
+      if (isOpen && k !== 'sowhat') {
+        return send(state.starburst[k], text, tr('in Starbursting'), tr('→ Starbursting'), tr('Adds it to Starbursting as a question without evidence, so it also shows up under Key uncertainties'),
+          () => ({ id: S.uid('q'), text, support: 'none' }));
+      }
+      if (isOpen) return send(state.gaps, text, tr('in Key uncertainties'), tr('→ Key uncertainties'), tr('Adds it as an intelligence gap'), () => ({ id: S.uid('g'), text, impact: 'M', requirement: '' }));
+      if (k === 'sowhat') return send(state.judgments, text, tr('in Key judgments'), tr('→ Key judgment'), tr('Adds it to the key judgments, where you state how likely it is'), () => ({ id: S.uid('j'), text, likelihood: '', confidence: '', basis: '' }));
+      return send(state.evidence, text, tr('in evidence'), tr('→ Evidence'), tr('Adds it to the evidence list for ACH'), () => newEvidence(text));
+    };
+    const name = S.CIRCLE_POINTS.find(([key]) => key === k)[1];
+    return h('ul', { class: 'cb-points' }, texts.map((original, i) => {
+      const place = h('span', { class: 'cb-place' });
+      const row = h('li', {});
+      const paint = () => { // follows the text while you type
+        const [p] = S.circlePoints(texts[i]);
+        row.classList.toggle('open', Boolean(p?.open));
+        place.replaceChildren(...(p ? [p.open ? badge(tr('open question'), 'warn') : '', nextPlace(p.text, p.open)] : []));
+      };
+      row.append(h('textarea', { rows: Math.min(6, Math.ceil(original.length / 58) || 1), value: original, 'aria-label': tr`${name} point ${i + 1}`,
+        oninput: (ev) => { texts[i] = ev.target.value.replace(/\r?\n/g, ' '); write(); save(); paint(); },
+        onkeydown: (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); $('#add-answer')?.focus(); } } }),
+      h('div', { class: 'cb-actions' }, place, removeBtn(() => {
+        const removed = texts[i];
+        const before = state.circleboard[k];
+        texts.splice(i, 1); write();
+        const after = state.circleboard[k];
+        save(); rerender();
+        offerUndo(tr`Removed: ${S.truncate(removed, 60) || tr('(no text)')}`, () => {
+          state.circleboard[k] = state.circleboard[k] === after ? before : [state.circleboard[k], removed].filter(Boolean).join('\n');
+        });
+      }, 'point')));
+      paint();
+      return row;
+    }));
+  }
+
+  function circleWheel(all, active, open) {
+    const C = 200; const R1 = 80; const R2 = 188;
+    const point = (r, deg) => { const a = (deg * Math.PI) / 180; return `${(C + r * Math.cos(a)).toFixed(1)},${(C + r * Math.sin(a)).toFixed(1)}`; };
+    const part = (key, label, shape, x, y) => {
+      const points = all[key];
+      const asks = points.filter((p) => p.open).length;
+      const known = points.length - asks;
+      const answers = known === 1 ? tr('1 answer') : tr`${known} answers`;
+      const sub = known ? answers : asks ? '' : tr('empty');
+      const act = () => open(key);
+      return h('g', { class: `cb-part${known ? ' known' : ''}${key === active ? ' on' : ''}`, role: 'button', tabindex: 0, 'aria-pressed': String(key === active),
+        'aria-label': `${label} ${answers}, ${tr`${asks} open`}`, onclick: act, onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } } },
+      shape, h('text', { x, y: y - (sub || asks ? 3 : -5), class: 'cb-label' }, label),
+      sub ? h('text', { x, y: y + 15, class: 'cb-sub' }, sub) : null,
+      asks ? h('text', { x, y: y + (sub ? 30 : 15), class: 'cb-sub ask' }, tr`${asks} open`) : null);
+    };
+    const six = S.CIRCLE_POINTS.slice(0, 6);
+    return h('svg', { viewBox: '0 0 400 400', class: 'cb-wheel', role: 'group', 'aria-label': tr('The seven questions') },
+      six.map(([key, label], i) => {
+        const a = -120 + i * 60;
+        const [x, y] = point(136, a + 30).split(',').map(Number);
+        return part(key, label, h('path', { d: `M${point(R1, a)}L${point(R2, a)}A${R2},${R2} 0 0 1 ${point(R2, a + 60)}L${point(R1, a + 60)}A${R1},${R1} 0 0 0 ${point(R1, a)}Z` }), x, y);
+      }),
+      part('sowhat', S.CIRCLE_POINTS[6][1], h('circle', { cx: C, cy: C, r: R1 - 6 }), C, C));
   }
 
   function renderStarburst() {
@@ -1579,6 +2182,12 @@
       body = h('article', { class: 'doc' }, ...window.MDView.toDom(md, h, (block) => {
         if (selected.length && block.type === 'table' && block.head.length === S.OVERVIEW_COLUMNS.length &&
             block.head.every((v, i) => v === S.OVERVIEW_COLUMNS[i])) return scenarioChart(selected);
+        if (block.type === 'p' && block.text === tr(S.MOVEMENT_NOTE)) {
+          const frame = movementFrame();
+          const figure = movementFigure(frame);
+          figure.paint(S.indicatorMovement(state.indicators, frame.map((f) => f.id)));
+          return h('div', { class: 'doc-moves' }, figure.el, h('p', { class: 'small muted' }, block.text.replace(/^_|_$/g, '')));
+        }
         return null;
       }));
     }
@@ -1623,7 +2232,7 @@
   });
 
   window.addEventListener('storage', (ev) => {
-    if (ev.key === STORE_KEY) { state = loadStored(); renderNav(); rerender(); }
+    if (ev.key === STORE_KEY) { hideUndo(); state = loadStored(); renderNav(); rerender(); }
   });
 
   // Theme toggle: an explicit choice is remembered; without one the system setting applies.

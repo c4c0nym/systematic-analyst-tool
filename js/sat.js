@@ -483,6 +483,103 @@
     return out;
   }
 
+  // How much an indicator is expected in a scenario, from 0 (highly unlikely) to 1 (highly likely).
+  const EXPECTED = { HL: 1, L: 0.75, C: 0.5, U: 0.25, HU: 0 };
+  const STATUS_WEIGHT = { observed: 1, emerging: 0.5, none: 0 };
+  const validStatus = (v) => typeof v === 'string' && Object.hasOwn(INDICATOR_STATUS, v);
+
+  const validDay = (v) => typeof v === 'string' && eventTime({ date: v }) !== null;
+
+  /** Status history: one entry per day, oldest first. The last entry is always the current status. */
+  function indicatorLog(ind, fallbackDate = '') {
+    const days = new Map();
+    for (const row of arr(ind.log)) {
+      if (validStatus(obj(row).status) && validDay(obj(row).date)) days.set(row.date, row.status);
+    }
+    const log = [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, status]) => ({ date, status }));
+    const now = validStatus(ind.status) ? ind.status : 'none';
+    if (log.length && log[log.length - 1].status !== now) { // changed by a version without a history
+      const last = log[log.length - 1].date;
+      const date = validDay(fallbackDate) && fallbackDate > last ? fallbackDate : last;
+      return indicatorLog({ status: now, log: [...log, { date, status: now }] });
+    }
+    return log;
+  }
+
+  /** Record a status from a day onwards. Later entries go, because the new status is the current one. */
+  function setIndicatorStatus(ind, status, date) {
+    const log = indicatorLog(ind).filter((row) => row.date < date);
+    // Going back to what it was before (a correction, or a second click on the same day) leaves no trace.
+    if ((log.length ? log[log.length - 1].status : 'none') !== status) log.push({ date, status });
+    ind.status = status;
+    ind.log = log;
+    return ind;
+  }
+
+  function indicatorStatusAt(ind, date) {
+    const log = date ? indicatorLog(ind) : [];
+    if (!log.length) return validStatus(ind.status) ? ind.status : 'none';
+    const past = log.filter((row) => row.date <= date);
+    return past.length ? past[past.length - 1].status : 'none';
+  }
+
+  const MOVEMENT_NOTE = '_The number shows how far the observed and emerging indicators move each one up or down. It is not a probability._';
+
+  /**
+   * What each indicator does to every scenario (or hypothesis). An indicator pulls towards the worlds
+   * where it is expected and away from the others: push = status weight × (expected here − average over
+   * the rated worlds). Expected everywhere alike means it moves nothing, however often it is seen.
+   */
+  function indicatorMovement(indicators, frameIds, date) {
+    const items = [];
+    const unrated = [];
+    const totals = Object.fromEntries(frameIds.map((id) => [id, { toward: 0, away: 0, net: 0 }]));
+    const reach = Object.fromEntries(frameIds.map((id) => [id, { toward: 0, away: 0 }]));
+    indicators.forEach((ind, index) => {
+      if (!frameIds.includes(ind.home)) return;
+      const status = indicatorStatusAt(ind, date);
+      const expected = {};
+      for (const id of frameIds) {
+        const code = id === ind.home ? (ind.homeRating === 'L' ? 'L' : 'HL') : obj(ind.ratings)[id];
+        if (typeof code === 'string' && Object.hasOwn(EXPECTED, code)) expected[id] = EXPECTED[code];
+      }
+      const rated = Object.values(expected);
+      const row = { id: ind.id, index, code: `I${index + 1}`, text: str(ind.text), home: ind.home, status, full: {}, push: {}, spread: 0 };
+      if (rated.length < 2) {
+        if (status !== 'none') unrated.push(row);
+      } else {
+        const mean = rated.reduce((a, b) => a + b, 0) / rated.length;
+        for (const [id, value] of Object.entries(expected)) {
+          const full = value - mean;
+          row.full[id] = full;
+          row.push[id] = full * STATUS_WEIGHT[status];
+          reach[id][full > 0 ? 'toward' : 'away'] += Math.abs(full);
+          totals[id][full > 0 ? 'toward' : 'away'] += Math.abs(row.push[id]);
+        }
+        row.spread = Math.max(...rated) - Math.min(...rated);
+      }
+      items.push(row);
+    });
+    for (const t of Object.values(totals)) {
+      t.net = round(t.toward - t.away);
+      t.toward = round(t.toward);
+      t.away = round(t.away);
+    }
+    // The ends of the scale: every indicator observed. It stays put while statuses change.
+    const scale = Math.max(0, ...Object.values(reach).flatMap((v) => [v.toward, v.away]));
+    const best = Math.max(0, ...Object.values(totals).map((t) => t.net));
+    return {
+      items, totals, scale, unrated,
+      leaders: best > 0 ? frameIds.filter((id) => totals[id].net === best) : [],
+      next: items.filter((i) => i.status === 'none' && i.spread > 0).sort((a, b) => b.spread - a.spread)[0] || null,
+    };
+  }
+
+  /** The days on which something changed, for the frame on screen. */
+  function indicatorDays(indicators, frameIds) {
+    return [...new Set(indicators.filter((i) => frameIds.includes(i.home)).flatMap((i) => indicatorLog(i).map((row) => row.date)))].sort();
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Deception Detection: MOM, POP, MOSES, EVE (Beebe & Pherson ch. 4, 5)
   // Every question is phrased so that "yes" points TOWARDS deception.
@@ -588,6 +685,11 @@
     ['why', tr('Why?'), tr('Why it happens: motive, intent, opportunity.')],
     ['sowhat', tr('So what?'), tr('What this means for the client, and what they should care about or do.')],
   ];
+  /** One point per line; a line that ends in a question mark is still open. */
+  function circlePoints(text) {
+    return str(text).split(/\r?\n/).map((t) => t.replace(/^\s*[-*•]\s+/, '').trim()).filter(Boolean)
+      .map((t) => ({ text: t, open: /\?\s*$/.test(t) }));
+  }
   function circleboardFilled(cb = {}) {
     return CIRCLE_POINTS.filter(([k]) => String(cb[k] || '').trim()).length;
   }
@@ -1080,7 +1182,7 @@
       scenarioDrivers: arr(s.scenarioDrivers).map(str),
       scenarios: Object.fromEntries(Object.entries(obj(s.scenarios)).map(([key, row]) => [key, normalizeScenario(row, key)])),
       indicatorFrame: s.indicatorFrame === 'hypotheses' ? 'hypotheses' : 'scenarios',
-      indicators: arr(s.indicators).map(withId('i')),
+      indicators: arr(s.indicators).map(withId('i')).map((i) => ({ ...i, log: indicatorLog(i, meta.updated.slice(0, 10)) })),
       deception: { answers: obj(s.deception?.answers), notes: str(s.deception?.notes) },
       challenge,
       gaps: arr(s.gaps).map(withId('g')),
@@ -1213,7 +1315,11 @@
 
     if (circleboardFilled(s.circleboard)) {
       out.push(tr('## Circleboarding'), '');
-      for (const [k, label] of CIRCLE_POINTS) if (s.circleboard[k]) out.push(`**${label}** ${s.circleboard[k]}`, '');
+      for (const [k, label] of CIRCLE_POINTS) {
+        const points = circlePoints(s.circleboard[k]);
+        if (points.length === 1) out.push(`**${label}** ${points[0].text}`, '');
+        else if (points.length) out.push(`**${label}**`, '', ...points.map((p) => `- ${p.text}`), '');
+      }
     }
 
     const sb = starburstSummary(s.starburst);
@@ -1329,11 +1435,20 @@
         s.indicators.filter((i) => ids.includes(i.home))
           .map((i) => ({ i, v: validateIndicator(i, ids) }))
           .sort((a, b) => b.v.ratio - a.v.ratio)
-          .map(({ i, v }) => [i.text, label(i.home), v.label, `${v.score}/${v.max}`, INDICATOR_STATUS[i.status] || INDICATOR_STATUS.none])));
+          .map(({ i, v }) => {
+            const last = i.log[i.log.length - 1];
+            return [i.text, label(i.home), v.label, `${v.score}/${v.max}`, `${INDICATOR_STATUS[i.status] || INDICATOR_STATUS.none}${last ? ` (${last.date})` : ''}`];
+          })));
       out.push('');
       const mom = indicatorMomentum(s.indicators, ids);
-      const moving = frame.filter((f) => mom[f.id].score > 0).sort((a, b) => mom[b.id].score - mom[a.id].score);
-      if (moving.length) out.push(tr`**What the indicators say:** ${moving.map((f) => tr`${f.label} (${mom[f.id].observed} observed, ${mom[f.id].emerging} emerging)`).join('; ')}.`, '');
+      const move = indicatorMovement(s.indicators, ids);
+      const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n);
+      const moving = frame.filter((f) => mom[f.id].observed + mom[f.id].emerging > 0 || move.totals[f.id].net)
+        .sort((a, b) => move.totals[b.id].net - move.totals[a.id].net);
+      if (moving.length) {
+        out.push(tr`**What the indicators say:** ${moving.map((f) => tr`${f.label} ${signed(move.totals[f.id].net)} (${mom[f.id].observed} observed, ${mom[f.id].emerging} emerging)`).join('; ')}.`, '');
+        out.push(tr(MOVEMENT_NOTE), '');
+      }
     }
 
     const dec = deceptionAssessment(s.deception.answers);
@@ -1437,9 +1552,10 @@
     CASE_TYPES, DESCRIPTION_LIMIT, scenarioColor, defaultPosition, OVERVIEW_COLUMNS, scenarioOverview, scenarioPlots, scenarioTable,
     quadrantKey, scenarioMatrices, matrixCount, votesPerParticipant, isWildcard, scenarioAttention, describeQuadrant, scenarioList,
     LIKELIHOOD, VALIDATOR_POINTS, INDICATOR_CRITERIA, INDICATOR_STATUS, validateIndicator, indicatorMomentum, indicatorFrame,
+    indicatorLog, setIndicatorStatus, indicatorStatusAt, indicatorMovement, indicatorDays, MOVEMENT_NOTE,
     DECEPTION_CHECKLIST, deceptionAssessment,
     keyUncertainties, analyticConfidence,
-    GETTING_STARTED, CIRCLE_POINTS, circleboardFilled, STARBURST_POINTS, STARBURST_SUPPORT, starburstSummary,
+    GETTING_STARTED, CIRCLE_POINTS, circlePoints, circleboardFilled, STARBURST_POINTS, STARBURST_SUPPORT, starburstSummary,
     eventTime, timelineSorted, timelineGaps,
     MHG_COMPONENTS, MHG_LIMIT, mhgOptions, mhgPermutations, mhgSentence,
     IMPACT_VALUES, crossImpactSummary, CROSS_IMPACT_ROLES,

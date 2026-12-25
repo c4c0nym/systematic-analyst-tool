@@ -59,20 +59,20 @@ links between circles show when you hover or select a node, or switch on *Links 
 
 | | Technique | What the tool does |
 |---|---|---|
-| **Exploration** | Circleboarding | The Five Ws and an H (who, what, how, when, where, why) plus **So what?**: a complete picture of the topic and what it means for the client |
+| **Exploration** | Circleboarding | The Five Ws and an H (who, what, how, when, where, why) around **So what?** as a circle you click through. Each answer goes to the evidence with one click, each open question to Starbursting |
 | | Getting Started Checklist | What prompted the analysis, who the customer is, why it matters, what is known and when it is due |
 | | Starbursting | Who / what / how / when / where / why questions around a star, each sorted by whether evidence answers it. Unanswered ones become gaps |
 | | Chronology and Timeline | Ordered events with source and confidence, **automatic detection of unusually long quiet periods**, and one click to turn an event into ACH evidence |
 | **Diagnostic** | Key Assumptions Check | Rate each assumption as solid, caveated or unsupported, record the impact if it's wrong, and flag wording ("always", "must", "based on") that hides an unchallenged assumption |
 | | Quality of Information Check | Admiralty grading (A-F / 1-6), credibility and relevance weights, corroboration, and checks for diagnostic-but-weak evidence and single-source dependence |
 | | Multiple Hypotheses Generator | Who / what / how / why alternatives of the lead hypothesis, every permutation scored for credibility and sent to ACH with one click |
-| | **Analysis of Competing Hypotheses** | Hypotheses × evidence matrix (CC / C / N / NA / I / II), weighted inconsistency scores, diagnosticity per item, **sensitivity analysis** (which single item would flip the conclusion?) and "expected but not seen" evidence |
+| | **Analysis of Competing Hypotheses** | Hypotheses × evidence matrix (CC / C / N / NA / I / II), weighted inconsistency scores, diagnosticity per item, **sensitivity analysis** (which single item would flip the conclusion?) and "expected but not seen" evidence, in three tabs: hypotheses, evidence, matrix |
 | | Deception Detection | MOM, POP, MOSES and EVE checklists, phrased for attribution work (personas, false flags, planted artefacts) |
 | **Foresight** | **Key drivers and key uncertainties** | Outside-in (STEEP + actors + own posture) drivers rated on impact and uncertainty, plotted and classified as critical uncertainty, key driver, watch item or background |
 | | Cross-Impact Matrix | How each driver strengthens or weakens the others; the row and column sums mark drivers as levers, relays, reactive (good indicators) or buffers |
 | | **Multiple Scenarios Generation** | Every pair of selected drivers becomes a 2 × 2 futures matrix (4 drivers give 6 matrices and 24 scenarios). Rate plausibility × impact, select the most attention-deserving and mark wild cards |
 | | Quadrant Hypothesis Generation | Send any quadrant's end state to the ACH matrix as a hypothesis |
-| | Indicators + Indicators Validator | Indicators per scenario or hypothesis, scored for diagnostic power, checked against the five criteria (observable, valid, reliable, stable, unique) and tracked as not observed, emerging or observed |
+| | Indicators + Indicators Validator | Indicators per scenario or hypothesis, scored for diagnostic power, checked against the five criteria (observable, valid, reliable, stable, unique) and tracked as not observed, emerging or observed, with the date. **Movement** shows how they push each scenario, now and over time |
 | **Reframing** | Devil's Advocacy, What If?, High-Impact/Low-Probability | Guided forms that pull in the analytic line, the leading ACH hypothesis and the riskiest assumptions |
 | | Premortem + Structured Self-Critique | Imagine the judgment proved wrong, then check eight elements (alternatives, assumptions, critical evidence, anomalies, deception, absence of evidence, pitfalls, confidence). Every concern becomes a key uncertainty |
 | | Red Hat Analysis | A first-person view of the adversary's situation and decisions, to avoid mirror-imaging |
@@ -92,6 +92,42 @@ links between circles show when you hover or select a node, or switch on *Links 
 Use **EN / NL** beside the light and dark theme button to switch the interface and generated report
 between English and Dutch. Your browser remembers the setting. Project text stays in the language
 you entered, and both languages work offline.
+
+## Work in steps
+
+**Competing Hypotheses** has three tabs: **1 Generate hypotheses**, **2 List evidence** and
+**3 Matrix**, with the conclusions below the matrix. **Multiple scenarios** works the same way:
+**1 Choose drivers**, **2 Write scenarios** (one tab per driver pair) and **3 Compare and select**.
+The open tab is part of the address, so the Back button and bookmarks work.
+
+- **Add several at once.** Paste a list of hypotheses or evidence: every line becomes an item.
+- **Remove evidence** with ✕ beside the item, in **List evidence**, in the matrix or under
+  **Quality of Information**. Its ratings go with it. **Undo** at the bottom of the screen puts
+  everything back. Hypotheses, indicators, added cases and circleboard points work the same way.
+
+**Circleboarding** opens as a circle with *So what?* in the middle. Click a question, type an answer and
+press Enter. A line that ends in a question mark counts as open. **All answers** shows the seven
+questions side by side.
+
+<p align="center">
+  <img src="docs/circleboard.png" alt="Circleboarding: the six questions around So what, with the answers to the selected question beside it" width="100%">
+</p>
+
+## See the indicators move the scenarios
+
+Under **Indicators**, the **Movement** tab gives every selected scenario a track. Each indicator you mark
+as emerging or observed is a block on it: it pushes towards the scenarios where you expect it and away
+from the others. The round marker is the sum. Change a status and the markers slide to their new place.
+
+- Every change of status gets a date, which you can set back to when it really happened. **Play** and
+  the chart below replay how the scenarios moved.
+- The page points out indicators that move nothing because they are not rated in the other scenarios,
+  which one to watch for next, and a leading scenario that you had rated as less plausible.
+- It also works for the ACH hypotheses, and the figure is part of the report.
+
+<p align="center">
+  <img src="docs/movement.png" alt="Each indicator pushes the scenarios along a track; a chart shows the movement over time" width="100%">
+</p>
 
 ## Compare selected scenarios
 
@@ -177,6 +213,11 @@ leading hypothesis.
 in its home scenario, every other scenario adds HL 0, L 1, C 2, U 4 or HU 6 points. If it is
 only likely at home, the points are HL 0, L 0, C 1, U 3 and HU 5. The best indicators score high
 because they are likely at home and unlikely everywhere else.
+
+**Movement.** An indicator's expected likelihood counts as HL 1, L 0.75, C 0.5, U 0.25 and HU 0. Its
+push on a scenario is that value minus the average over the scenarios it is rated for, in full when
+observed and for half when emerging. The pushes of one indicator add up to zero, so an indicator that
+is expected everywhere moves nothing. The sum gives a direction, not a probability.
 
 **Drivers.** A driver with impact ≥ 4 and uncertainty ≥ 4 (on a 1-5 scale) is a critical
 uncertainty and a candidate scenario axis. High impact with low uncertainty makes it a key driver
@@ -264,7 +305,6 @@ adapted for CTI; the books' text and case material are not included.
 - [ ] Simple Scenarios and Cone of Plausibility
 - [ ] Argument Mapping and Structured Analogies
 - [ ] Export indicators as a STIX 2.1 note or a MISP event report
-- [ ] Indicator review history (status over time)
 
 ## License
 
